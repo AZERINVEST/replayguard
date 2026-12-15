@@ -1,0 +1,1113 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReplayGuard — Proof-based API &amp; Webhook Compatibility Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --text-heading: 1.125rem;
+      --text-body: 0.9375rem;
+      --text-sm: 0.8125rem;
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 8px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    [data-theme="dark"] {
+      --bg: #0b0e14;
+      --surface: #111620;
+      --surface-2: #171e2b;
+      --surface-hover: #1d2636;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #eef2f7;
+      --muted: #93a1b5;
+      --accent: #00d4b4;
+      --accent-soft: rgba(0, 212, 180, 0.12);
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.12);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.12);
+      --red: #f87171;
+      --red-soft: rgba(248, 113, 113, 0.13);
+      --blue: #60a5fa;
+      --blue-soft: rgba(96, 165, 250, 0.12);
+      --tok-key: #7dd3fc;
+      --tok-str: #86efac;
+      --tok-num: #fbbf24;
+      --tok-bool: #c084fc;
+      --tok-kw: #f472b6;
+      --tok-com: #64748b;
+    }
+
+    [data-theme="light"] {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-2: #f0f4f8;
+      --surface-hover: #e6edf5;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.18);
+      --text: #0f172a;
+      --muted: #526075;
+      --accent: #0d9488;
+      --accent-soft: rgba(13, 148, 136, 0.1);
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.1);
+      --amber: #b45309;
+      --amber-soft: rgba(180, 83, 9, 0.1);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.09);
+      --blue: #2563eb;
+      --blue-soft: rgba(37, 99, 235, 0.09);
+      --tok-key: #0369a1;
+      --tok-str: #15803d;
+      --tok-num: #b45309;
+      --tok-bool: #7e22ce;
+      --tok-kw: #be185d;
+      --tok-com: #64748b;
+    }
+
+    * { box-sizing: border-box; }
+    html { font-size: 16px; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-body);
+      font-size: var(--text-body);
+      line-height: 1.55;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Sticky Top Navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand-name {
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: var(--text);
+    }
+    .brand-tag {
+      font-size: var(--text-sm);
+      color: var(--muted);
+    }
+    .nav-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Connected Segmented Controls */
+    .seg {
+      display: inline-flex;
+      gap: 3px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 3px;
+    }
+    .seg-btn {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      border-radius: 7px;
+      padding: 7px 13px;
+      font-family: var(--font-body);
+      font-size: var(--text-sm);
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 150ms var(--ease), color 150ms var(--ease);
+    }
+    .seg-btn:hover { color: var(--text); background: var(--surface-2); }
+    .seg-btn.active { background: var(--accent-soft); color: var(--accent); }
+
+    .ctrl-btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 7px 12px;
+      font-size: var(--text-sm);
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
+    }
+    .ctrl-btn:hover { border-color: var(--border-strong); background: var(--surface-2); }
+    .primary-btn {
+      background: var(--accent);
+      color: #051311;
+      border: none;
+      border-radius: var(--radius-sm);
+      padding: 9px 16px;
+      font-family: var(--font-body);
+      font-size: var(--text-sm);
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 150ms var(--ease), transform 150ms var(--ease);
+    }
+    .primary-btn:hover { opacity: 0.92; }
+    .primary-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Main Workspace */
+    .wrap {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 24px 20px 72px;
+    }
+
+    .head-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+    h1 {
+      font-family: var(--font-display);
+      font-size: clamp(1.625rem, 2.8vw, 2.125rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      margin: 0 0 6px;
+    }
+    h2 {
+      font-family: var(--font-display);
+      font-size: var(--text-heading);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0 0 12px;
+    }
+    .sub {
+      margin: 0;
+      color: var(--muted);
+      max-width: 66ch;
+    }
+
+    /* Preset & Mode Bar */
+    .preset-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      padding: 12px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+    }
+    .preset-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .preset-label {
+      font-size: var(--text-sm);
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    /* Verdict Banner */
+    .verdict {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 16px;
+      align-items: center;
+      padding: 18px 20px;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      margin-bottom: 18px;
+    }
+    .verdict.fail {
+      border-color: color-mix(in srgb, var(--red) 45%, transparent);
+      background: color-mix(in srgb, var(--red-soft) 70%, var(--surface));
+    }
+    .verdict.pass {
+      border-color: color-mix(in srgb, var(--green) 45%, transparent);
+      background: color-mix(in srgb, var(--green-soft) 70%, var(--surface));
+    }
+    .verdict-title {
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin: 0 0 4px;
+    }
+    .verdict.fail .verdict-title { color: var(--red); }
+    .verdict.pass .verdict-title { color: var(--green); }
+    .verdict-sub {
+      margin: 0;
+      font-size: var(--text-sm);
+      color: var(--text);
+      opacity: 0.9;
+    }
+    .verdict-meta {
+      text-align: right;
+      font-size: var(--text-sm);
+      color: var(--muted);
+    }
+    .verdict-meta strong { color: var(--text); }
+
+    /* Flat 1px KPI Strip */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 1px;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--surface);
+      padding: 14px 16px;
+    }
+    .kpi-lbl { font-size: var(--text-sm); color: var(--muted); }
+    .kpi-val {
+      font-family: var(--font-display);
+      font-size: 1.375rem;
+      font-weight: 800;
+      margin-top: 2px;
+      letter-spacing: -0.02em;
+    }
+    .c-red { color: var(--red); }
+    .c-green { color: var(--green); }
+    .c-amber { color: var(--amber); }
+    .c-accent { color: var(--accent); }
+    .c-blue { color: var(--blue); }
+
+    .view-panel { display: none; }
+    .view-panel.active { display: block; }
+
+    /* Split Workbench (Replay list + Payload Inspector) */
+    .workbench {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    .surface-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+    .box-head {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .box-title {
+      font-family: var(--font-display);
+      font-size: 1rem;
+      font-weight: 700;
+      margin: 0;
+    }
+
+    .fixture-list {
+      max-height: 620px;
+      overflow-y: auto;
+    }
+    .fixture-row {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      color: var(--text);
+      cursor: pointer;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      align-items: start;
+      transition: background-color 140ms var(--ease);
+    }
+    .fixture-row:last-child { border-bottom: none; }
+    .fixture-row:hover { background: var(--surface-2); }
+    .fixture-row.selected { background: var(--accent-soft); }
+    .fixture-name { font-size: var(--text-sm); font-weight: 600; color: var(--text); }
+    .fixture-op {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .st-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .st-broken, .st-endpoint_removed { color: var(--red); }
+    .st-pass { color: var(--green); }
+    .st-already_invalid { color: var(--amber); }
+
+    /* Inspector Pane */
+    .inspector-body {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .failure-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .failure-item {
+      padding: 11px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--red-soft);
+      border-left: 3px solid var(--red);
+      font-size: var(--text-sm);
+    }
+    .failure-path {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--red);
+    }
+    .impact-box {
+      padding: 13px 15px;
+      border-radius: var(--radius-sm);
+      background: var(--blue-soft);
+      border-left: 3px solid var(--blue);
+      font-size: var(--text-sm);
+    }
+
+    /* Syntax-Highlighted Code / JSON Blocks */
+    pre.code-block {
+      margin: 0;
+      padding: 14px 16px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 460px;
+      color: var(--text);
+    }
+    .tok-key { color: var(--tok-key); }
+    .tok-str { color: var(--tok-str); }
+    .tok-num { color: var(--tok-num); }
+    .tok-bool { color: var(--tok-bool); }
+    .tok-kw { color: var(--tok-kw); }
+    .tok-com { color: var(--tok-com); }
+
+    /* Tables */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: var(--text-sm);
+      table-layout: fixed;
+    }
+    th, td {
+      text-align: left;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      overflow-wrap: anywhere;
+    }
+    th { color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    .mono { font-family: var(--font-mono); font-size: 0.8rem; }
+
+    /* Custom Editor Drawer */
+    .custom-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-bottom: 18px;
+      padding: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+    }
+    .custom-grid.hidden { display: none; }
+    .field-lbl {
+      display: block;
+      font-size: var(--text-sm);
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: var(--muted);
+    }
+    textarea {
+      width: 100%;
+      min-height: 220px;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      line-height: 1.45;
+      resize: vertical;
+    }
+    .custom-actions {
+      grid-column: 1 / -1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .err-banner {
+      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      background: var(--red-soft);
+      border: 1px solid var(--red);
+      color: var(--red);
+      font-size: var(--text-sm);
+      font-weight: 600;
+      margin-bottom: 16px;
+      display: none;
+    }
+    .err-banner.show { display: block; }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 920px) {
+      .workbench, .two-col, .custom-grid { grid-template-columns: 1fr; }
+      .verdict { grid-template-columns: 1fr; }
+      .verdict-meta { text-align: left; }
+    }
+    @media (max-width: 720px) {
+      .topbar { position: static; }
+      .brand-tag { display: none; }
+      table, thead, tbody, th, td, tr { display: block; width: 100%; }
+      thead { display: none; }
+      tbody tr {
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border);
+      }
+      tbody td {
+        padding: 3px 0;
+        border-bottom: none;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-name">ReplayGuard</span>
+      <span class="brand-tag">Proof-based API &amp; Webhook Compatibility Engine</span>
+    </div>
+    <div class="nav-group">
+      <nav class="seg" role="tablist" aria-label="Workspace views">
+        <button class="seg-btn active" role="tab" data-view="replay" onclick="switchView('replay', this)">Replay Workbench</button>
+        <button class="seg-btn" role="tab" data-view="diff" onclick="switchView('diff', this)">Contract Diff</button>
+        <button class="seg-btn" role="tab" data-view="vitest" onclick="switchView('vitest', this)">Vitest &amp; Shim</button>
+        <button class="seg-btn" role="tab" data-view="proof" onclick="switchView('proof', this)">Proof &amp; Nexus</button>
+      </nav>
+      <button class="ctrl-btn" id="themeBtn" onclick="toggleTheme()">Light</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="head-row">
+    <div>
+      <h1>Don't guess what breaks. Prove it.</h1>
+      <p class="sub">Replay historical JSON requests and webhooks against your new OpenAPI 3.x contract with deterministic Ajv verification, then let Fireworks Nexus Auto explain impact and generate runnable Vitest regression tests.</p>
+    </div>
+  </div>
+
+  <!-- 1-Click #DEMO Preset Switcher -->
+  <section class="preset-bar" aria-label="Demo scenarios">
+    <div class="preset-left">
+      <span class="preset-label">1-Click #DEMO:</span>
+      <div class="seg" id="presetSeg"></div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <button class="ctrl-btn" id="customToggleBtn" onclick="toggleCustomEditor()">Edit Specs &amp; Payloads</button>
+      <button class="primary-btn" id="runBtn" onclick="runCurrentAnalysis()">Run Replay</button>
+    </div>
+  </section>
+
+  <!-- Custom YAML / JSON Editor -->
+  <section class="custom-grid hidden" id="customEditor">
+    <div>
+      <label class="field-lbl" for="oldSpecInput">Old OpenAPI 3.x (YAML or JSON)</label>
+      <textarea id="oldSpecInput" spellcheck="false"></textarea>
+    </div>
+    <div>
+      <label class="field-lbl" for="newSpecInput">New OpenAPI 3.x (YAML or JSON)</label>
+      <textarea id="newSpecInput" spellcheck="false"></textarea>
+    </div>
+    <div>
+      <label class="field-lbl" for="fixturesInput">Historical Payloads (JSON array)</label>
+      <textarea id="fixturesInput" spellcheck="false"></textarea>
+    </div>
+    <div class="custom-actions">
+      <span class="preset-label">Edits run through the exact same deterministic OpenAPI Diff + Ajv Replay engine on POST /api/analyze.</span>
+      <button class="primary-btn" onclick="runCustomAnalysis()">Run Custom Replay</button>
+    </div>
+  </section>
+
+  <div id="errorBanner" class="err-banner" role="alert"></div>
+
+  <!-- High-Contrast Verdict Banner -->
+  <section class="verdict" id="verdictBanner">
+    <div>
+      <h2 class="verdict-title" id="verdictTitle">Loading ReplayGuard...</h2>
+      <p class="verdict-sub" id="verdictSub">Running deterministic OpenAPI diff and payload replay.</p>
+    </div>
+    <div class="verdict-meta" id="verdictMeta"></div>
+  </section>
+
+  <!-- Flat 1px KPI Strip -->
+  <section class="kpi-strip" aria-label="Replay summary">
+    <div class="kpi">
+      <div class="kpi-lbl">Confirmed broken payloads</div>
+      <div class="kpi-val c-red" id="kpiBroken">—</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Verified passing payloads</div>
+      <div class="kpi-val c-green" id="kpiPassed">—</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Contract changes detected</div>
+      <div class="kpi-val c-amber" id="kpiChanges">—</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Operations analyzed</div>
+      <div class="kpi-val" id="kpiOps">—</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Fireworks Nexus analysis</div>
+      <div class="kpi-val c-accent" id="kpiFwMode">—</div>
+    </div>
+  </section>
+
+  <!-- VIEW 1: REPLAY WORKBENCH -->
+  <section id="view-replay" class="view-panel active">
+    <div class="workbench">
+      <div class="surface-box">
+        <div class="box-head">
+          <h2 class="box-title">Replayed Payloads (<span id="fixtureCount">0</span>)</h2>
+          <div class="seg" role="group" aria-label="Filter fixtures">
+            <button class="seg-btn active" onclick="filterFixtures('all', this)">All</button>
+            <button class="seg-btn" onclick="filterFixtures('broken', this)">Broken</button>
+            <button class="seg-btn" onclick="filterFixtures('pass', this)">Pass</button>
+          </div>
+        </div>
+        <div class="fixture-list" id="fixtureList"></div>
+      </div>
+
+      <div class="surface-box">
+        <div class="box-head">
+          <h2 class="box-title" id="inspTitle">Select a payload to inspect proof</h2>
+          <span class="st-label" id="inspStatus"></span>
+        </div>
+        <div class="inspector-body" id="inspectorBody">
+          <div class="sub">Click any replayed fixture on the left to inspect its exact Ajv failure JSONPaths, payload JSON, and Fireworks migration advice.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 2: CONTRACT DIFF -->
+  <section id="view-diff" class="view-panel">
+    <div class="surface-box">
+      <div class="box-head">
+        <h2 class="box-title">Deterministic OpenAPI Contract Diff</h2>
+        <span class="preset-label" id="diffCountLabel"></span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Severity</th>
+              <th>Kind</th>
+              <th>Operation</th>
+              <th>JSONPath</th>
+              <th>Change summary</th>
+            </tr>
+          </thead>
+          <tbody id="diffTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 3: VITEST SUITE & MIGRATION SHIM -->
+  <section id="view-vitest" class="view-panel">
+    <div class="two-col">
+      <div class="surface-box">
+        <div class="box-head">
+          <h2 class="box-title">Generated Vitest Regression Suite</h2>
+          <div style="display:flex;gap:8px;">
+            <button class="ctrl-btn" onclick="copyCode('vitest')">Copy</button>
+            <button class="ctrl-btn" onclick="downloadVitest()">Download .test.ts</button>
+          </div>
+        </div>
+        <div style="padding:14px;">
+          <pre class="code-block" id="vitestCodeBlock"></pre>
+        </div>
+      </div>
+
+      <div class="surface-box">
+        <div class="box-head">
+          <h2 class="box-title">Backwards-Compatible Migration Shim</h2>
+          <button class="ctrl-btn" onclick="copyCode('shim')">Copy</button>
+        </div>
+        <div style="padding:14px;">
+          <pre class="code-block" id="shimCodeBlock"></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 4: PROOF & FIREWORKS NEXUS -->
+  <section id="view-proof" class="view-panel">
+    <div class="two-col" style="margin-bottom:16px;">
+      <div class="surface-box">
+        <div class="box-head">
+          <h2 class="box-title">Deterministic Replay Proof</h2>
+          <button class="ctrl-btn" id="reverifyBtn" onclick="reverifyDeterminism()">Re-verify SHA-256</button>
+        </div>
+        <div class="inspector-body" id="proofDigestBox"></div>
+      </div>
+
+      <div class="surface-box">
+        <div class="box-head">
+          <h2 class="box-title">Fireworks Nexus Inference Telemetry</h2>
+          <span class="preset-label" id="fwHonestBadge"></span>
+        </div>
+        <div class="inspector-body" id="fwTelemetryBox"></div>
+      </div>
+    </div>
+
+    <div class="surface-box">
+      <div class="box-head">
+        <h2 class="box-title">Verified Build-Time Fireworks Nexus Usage (Open Weights Only)</h2>
+        <span class="preset-label">Exported from nexus claude usage --json</span>
+      </div>
+      <div class="inspector-body" id="nexusBuildProofBox">
+        <div class="sub">Loading build-time Nexus usage snapshot...</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  let presets = [];
+  let currentPresetId = 'payment-webhook';
+  let currentData = null;
+  let fixtureFilter = 'all';
+  let selectedFixtureId = null;
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function highlightJson(obj) {
+    const raw = escapeHtml(JSON.stringify(obj, null, 2));
+    return raw.replace(
+      /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
+      (match) => {
+        if (/^"/.test(match)) {
+          if (/:$/.test(match)) return '<span class="tok-key">' + match + '</span>';
+          return '<span class="tok-str">' + match + '</span>';
+        }
+        if (/true|false|null/.test(match)) return '<span class="tok-bool">' + match + '</span>';
+        return '<span class="tok-num">' + match + '</span>';
+      }
+    );
+  }
+
+  function highlightTs(code) {
+    let s = escapeHtml(code);
+    s = s.replace(/(\/\/[^\n]*)/g, '<span class="tok-com">$1</span>');
+    s = s.replace(/('[^'\n]*'|"[^"\n]*")/g, '<span class="tok-str">$1</span>');
+    s = s.replace(/\b(import|from|export|const|let|function|return|if|else|for|of|new|describe|it|expect|type|interface|unknown|boolean|string|number|void)\b/g, '<span class="tok-kw">$1</span>');
+    return s;
+  }
+
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute('data-theme');
+    const next = cur === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    document.getElementById('themeBtn').textContent = next === 'dark' ? 'Light' : 'Dark';
+    localStorage.setItem('rg_theme', next);
+  }
+  (function initTheme() {
+    const saved = localStorage.getItem('rg_theme');
+    if (saved === 'light') {
+      document.documentElement.setAttribute('data-theme', 'light');
+      document.getElementById('themeBtn').textContent = 'Dark';
+    }
+  })();
+
+  function switchView(view, btn) {
+    document.querySelectorAll('.view-panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('nav .seg-btn').forEach(b => b.classList.remove('active'));
+    const panel = document.getElementById('view-' + view);
+    if (panel) panel.classList.add('active');
+    if (btn) btn.classList.add('active');
+    else {
+      const targetBtn = document.querySelector('nav .seg-btn[data-view="' + view + '"]');
+      if (targetBtn) targetBtn.classList.add('active');
+    }
+  }
+
+  function toggleCustomEditor() {
+    const el = document.getElementById('customEditor');
+    el.classList.toggle('hidden');
+    document.getElementById('customToggleBtn').textContent = el.classList.contains('hidden')
+      ? 'Edit Specs & Payloads'
+      : 'Hide Editor';
+  }
+
+  function showError(msg) {
+    const el = document.getElementById('errorBanner');
+    if (!msg) { el.classList.remove('show'); el.textContent = ''; return; }
+    el.textContent = msg;
+    el.classList.add('show');
+  }
+
+  async function loadPresets() {
+    const res = await fetch('/api/presets');
+    const data = await res.json();
+    presets = data.presets || [];
+    const seg = document.getElementById('presetSeg');
+    seg.innerHTML = '';
+    presets.forEach((p, idx) => {
+      const btn = document.createElement('button');
+      btn.className = 'seg-btn' + (idx === 0 ? ' active' : '');
+      btn.textContent = p.title;
+      btn.onclick = () => selectPreset(p.id, btn);
+      seg.appendChild(btn);
+    });
+    if (presets.length > 0) {
+      populateEditorFromPreset(presets[0]);
+      await runAnalysis({ presetId: presets[0].id });
+    }
+  }
+
+  function populateEditorFromPreset(preset) {
+    document.getElementById('oldSpecInput').value = preset.oldSpecYaml;
+    document.getElementById('newSpecInput').value = preset.newSpecYaml;
+    document.getElementById('fixturesInput').value = JSON.stringify(preset.fixtures, null, 2);
+  }
+
+  async function selectPreset(id, btn) {
+    currentPresetId = id;
+    document.querySelectorAll('#presetSeg .seg-btn').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    const preset = presets.find(p => p.id === id);
+    if (preset) populateEditorFromPreset(preset);
+    await runAnalysis({ presetId: id });
+  }
+
+  async function runCurrentAnalysis() {
+    await runAnalysis({ presetId: currentPresetId });
+  }
+
+  async function runCustomAnalysis() {
+    showError('');
+    try {
+      const fixtures = JSON.parse(document.getElementById('fixturesInput').value);
+      await runAnalysis({
+        oldSpec: document.getElementById('oldSpecInput').value,
+        newSpec: document.getElementById('newSpecInput').value,
+        fixtures
+      });
+    } catch (e) {
+      showError('Invalid Fixtures JSON: ' + e.message);
+    }
+  }
+
+  async function runAnalysis(payload) {
+    showError('');
+    const btn = document.getElementById('runBtn');
+    btn.disabled = true;
+    btn.textContent = 'Replaying...';
+    try {
+      const res = await fetch('/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      currentData = data;
+      renderAll(data);
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Run Replay';
+    }
+  }
+
+  function renderAll(data) {
+    const { report, fireworks } = data;
+    const totalBreaks = report.replay.broken + report.replay.endpointRemoved;
+    const banner = document.getElementById('verdictBanner');
+    banner.className = 'verdict ' + (totalBreaks > 0 ? 'fail' : 'pass');
+
+    document.getElementById('verdictTitle').textContent = totalBreaks > 0
+      ? totalBreaks + ' / ' + report.replay.total + ' real payloads broke against the new contract'
+      : 'All ' + report.replay.passed + ' / ' + report.replay.total + ' real payloads passed compatibility replay';
+    document.getElementById('verdictSub').textContent = fireworks.executiveSummary;
+    document.getElementById('verdictMeta').innerHTML =
+      '<div>Proof SHA-256: <strong class="mono">' + report.sha256.slice(0, 16) + '...</strong></div>' +
+      '<div>AI Layer: <strong>' + (fireworks.mode === 'live' ? 'Fireworks Live (' + fireworks.latencyMs + 'ms)' : 'Deterministic Engine') + '</strong></div>';
+
+    document.getElementById('kpiBroken').textContent = totalBreaks + ' / ' + report.replay.total;
+    document.getElementById('kpiPassed').textContent = String(report.replay.passed);
+    document.getElementById('kpiChanges').textContent = String(report.changes.length);
+    document.getElementById('kpiOps').textContent = String(report.operationsAnalyzed);
+    document.getElementById('kpiFwMode').textContent = fireworks.mode === 'live'
+      ? fireworks.latencyMs + ' ms'
+      : 'Deterministic';
+
+    renderFixtureList();
+    renderDiffTable(report.changes);
+    document.getElementById('vitestCodeBlock').innerHTML = highlightTs(report.vitestCode);
+    document.getElementById('shimCodeBlock').innerHTML = highlightTs(fireworks.migrationShim);
+    renderProofTab(report, fireworks);
+  }
+
+  function filterFixtures(cat, btn) {
+    fixtureFilter = cat;
+    btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderFixtureList();
+  }
+
+  function renderFixtureList() {
+    if (!currentData) return;
+    const results = currentData.report.replay.results;
+    const filtered = results.filter(r => {
+      if (fixtureFilter === 'broken') return r.status === 'broken' || r.status === 'endpoint_removed';
+      if (fixtureFilter === 'pass') return r.status === 'pass';
+      return true;
+    });
+    document.getElementById('fixtureCount').textContent = String(filtered.length);
+    const list = document.getElementById('fixtureList');
+    list.innerHTML = '';
+
+    if (!filtered.some(r => r.fixtureId === selectedFixtureId)) {
+      const firstBroken = filtered.find(r => r.status === 'broken' || r.status === 'endpoint_removed');
+      selectedFixtureId = (firstBroken || filtered[0])?.fixtureId || null;
+    }
+
+    filtered.forEach(r => {
+      const row = document.createElement('button');
+      row.className = 'fixture-row' + (r.fixtureId === selectedFixtureId ? ' selected' : '');
+      const statusText = r.status === 'broken' ? 'BROKEN'
+        : r.status === 'endpoint_removed' ? 'REMOVED'
+        : r.status === 'already_invalid' ? 'PRE-INVALID'
+        : 'PASS';
+      row.innerHTML =
+        '<div>' +
+          '<div class="fixture-name">' + escapeHtml(r.label) + '</div>' +
+          '<div class="fixture-op">' + escapeHtml(r.operation) + ' · ' + escapeHtml(r.direction) + '</div>' +
+        '</div>' +
+        '<span class="st-label st-' + r.status + '">' + statusText + '</span>';
+      row.onclick = () => {
+        selectedFixtureId = r.fixtureId;
+        renderFixtureList();
+      };
+      list.appendChild(row);
+    });
+
+    const active = results.find(r => r.fixtureId === selectedFixtureId);
+    if (active) renderInspector(active);
+  }
+
+  function renderInspector(r) {
+    document.getElementById('inspTitle').textContent = r.label;
+    const st = document.getElementById('inspStatus');
+    st.className = 'st-label st-' + r.status;
+    st.textContent = r.status.toUpperCase().replace('_', ' ');
+
+    const impact = (currentData.fireworks.clientImpacts || []).find(i => i.fixtureId === r.fixtureId);
+    let html = '';
+
+    if (r.failures && r.failures.length > 0) {
+      html += '<div class="failure-list">';
+      r.failures.forEach(f => {
+        html += '<div class="failure-item">' +
+          '<div class="failure-path">' + escapeHtml(f.jsonPath || '$') + ' (' + escapeHtml(f.keyword) + ')</div>' +
+          '<div>' + escapeHtml(f.message) + '</div>' +
+        '</div>';
+      });
+      html += '</div>';
+    } else if (r.status === 'pass') {
+      html += '<div class="impact-box" style="background:var(--green-soft);border-left-color:var(--green);">Verified: payload passed both baseline and new OpenAPI schemas with zero Ajv errors.</div>';
+    }
+
+    if (impact) {
+      html += '<div class="impact-box">' +
+        '<div><strong>Client Impact:</strong> ' + escapeHtml(impact.impact) + '</div>' +
+        '<div style="margin-top:6px;"><strong>Recommended Fix:</strong> ' + escapeHtml(impact.fix) + '</div>' +
+      '</div>';
+    }
+
+    html += '<div><div class="field-lbl">Replayed Historical Payload (' + escapeHtml(r.operation) + ')</div>' +
+      '<pre class="code-block">' + highlightJson(r.payload) + '</pre></div>';
+
+    document.getElementById('inspectorBody').innerHTML = html;
+  }
+
+  function renderDiffTable(changes) {
+    document.getElementById('diffCountLabel').textContent = changes.length + ' structural changes';
+    const tbody = document.getElementById('diffTableBody');
+    tbody.innerHTML = changes.map(c => {
+      const cls = c.severity === 'breaking' ? 'c-red' : c.severity === 'warning' ? 'c-amber' : 'c-blue';
+      return '<tr>' +
+        '<td class="' + cls + '" style="font-weight:700;">' + escapeHtml(c.severity.toUpperCase()) + '</td>' +
+        '<td class="mono">' + escapeHtml(c.kind) + '</td>' +
+        '<td class="mono">' + escapeHtml(c.operation) + ' (' + escapeHtml(c.direction) + ')</td>' +
+        '<td class="mono">' + escapeHtml(c.jsonPath) + '</td>' +
+        '<td>' + escapeHtml(c.summary) + '</td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function renderProofTab(report, fireworks) {
+    document.getElementById('proofDigestBox').innerHTML =
+      '<div class="field-lbl">Canonical Report SHA-256 Digest</div>' +
+      '<pre class="code-block">' + highlightJson({
+        sha256: report.sha256,
+        operationsAnalyzed: report.operationsAnalyzed,
+        totalFixtures: report.replay.total,
+        confirmedBroken: report.replay.broken,
+        endpointRemoved: report.replay.endpointRemoved,
+        passed: report.replay.passed,
+        deterministicEngine: 'Ajv v8 + OpenAPI 3.x $ref resolver'
+      }) + '</pre>' +
+      '<div id="reverifyMsg" class="preset-label"></div>';
+
+    document.getElementById('fwHonestBadge').textContent = fireworks.mode === 'live'
+      ? 'Live Fireworks API'
+      : 'Honest Deterministic Fallback';
+    document.getElementById('fwTelemetryBox').innerHTML =
+      '<div class="field-lbl">Fireworks Nexus Auto Call Metadata</div>' +
+      '<pre class="code-block">' + highlightJson({
+        mode: fireworks.mode,
+        provider: fireworks.provider,
+        model: fireworks.model,
+        latencyMs: fireworks.latencyMs,
+        promptTokens: fireworks.promptTokens,
+        completionTokens: fireworks.completionTokens,
+        requestId: fireworks.requestId,
+        fallbackReason: fireworks.fallbackReason || null
+      }) + '</pre>';
+  }
+
+  async function reverifyDeterminism() {
+    if (!currentData) return;
+    const origHash = currentData.report.sha256;
+    const res = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ presetId: currentPresetId, useFireworks: false })
+    });
+    const fresh = await res.json();
+    const match = fresh.report.sha256 === origHash;
+    const msg = document.getElementById('reverifyMsg');
+    msg.style.color = match ? 'var(--green)' : 'var(--red)';
+    msg.textContent = match
+      ? 'Verified: independent re-run produced the exact same SHA-256 (' + origHash.slice(0, 16) + '...).'
+      : 'Hash mismatch detected!';
+  }
+
+  async function loadNexusBuildProof() {
+    try {
+      const res = await fetch('/api/nexus-proof');
+      const data = await res.json();
+      document.getElementById('nexusBuildProofBox').innerHTML =
+        '<pre class="code-block">' + highlightJson(data) + '</pre>';
+    } catch {
+      document.getElementById('nexusBuildProofBox').textContent = 'Build proof snapshot unavailable.';
+    }
+  }
+
+  function copyCode(which) {
+    if (!currentData) return;
+    const text = which === 'vitest' ? currentData.report.vitestCode : currentData.fireworks.migrationShim;
+    navigator.clipboard.writeText(text);
+  }
+
+  function downloadVitest() {
+    if (!currentData) return;
+    const blob = new Blob([currentData.report.vitestCode], { type: 'text/typescript' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = currentPresetId + '.replayguard.test.ts';
+    a.click();
+  }
+
+  // Handle #proof and /proof route
+  if (location.pathname === '/proof' || location.hash.toLowerCase() === '#proof') {
+    switchView('proof');
+  }
+
+  loadPresets();
+  loadNexusBuildProof();
+</script>
+</body>
+</html>

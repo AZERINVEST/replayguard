@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: replayguard-fireworks
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FIREWORKS_BASE_URL
+        value: https://api.fireworks.ai/inference/v1
+      - key: FIREWORKS_MODEL
+        value: accounts/fireworks/models/qwen3-coder-480b-a35b-instruct
+      - key: FIREWORKS_API_KEY
+        sync: false

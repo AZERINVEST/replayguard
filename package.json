@@ -1,0 +1,29 @@
+{
+  "name": "replayguard",
+  "version": "1.0.0",
+  "description": "Proof-based API & Webhook Compatibility Engine powered by deterministic payload replay and Fireworks Nexus Auto (open weights).",
+  "type": "module",
+  "bin": {
+    "replayguard": "./dist/cli.js"
+  },
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "test": "vitest run",
+    "cli": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "js-yaml": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "license": "MIT"
+}
