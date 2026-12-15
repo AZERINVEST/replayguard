@@ -19,7 +19,7 @@ Schema linters tell you an API change *might* be risky. **ReplayGuard proves whi
 
 ## Built with Fireworks Nexus (Open Weights Only)
 
-Every core module of ReplayGuard (`openapi-diff.ts`, `replay-engine.ts`, `vitest-generator.ts`, `fireworks-client.ts`, `presets.ts`, `cli.ts`, `server.ts`, and all 18 Vitest tests) was authored using **Claude Code routed 100% through Fireworks Nexus (`nexus auto --providers fireworks`)** with zero Anthropic subscription.
+Every core module of ReplayGuard (`openapi-diff.ts`, `replay-engine.ts`, `vitest-generator.ts`, `fireworks-client.ts`, `migration-verifier.ts`, `presets.ts`, `cli.ts`, `server.ts`, and all 20 Vitest tests) was authored using **Claude Code routed 100% through Fireworks Nexus (`nexus auto --providers fireworks`)** with zero Anthropic subscription.
 
 Verified build-time Nexus telemetry is bundled in [`proof/nexus-build-usage.json`](proof/nexus-build-usage.json) and rendered live in the app's **Proof & Nexus** (`/proof`) tab.
 
@@ -29,7 +29,7 @@ Verified build-time Nexus telemetry is bundled in [`proof/nexus-build-usage.json
 
 ```bash
 npm install
-npm test          # 18/18 Vitest unit + API tests
+npm test          # 20/20 Vitest unit + API + safety gate tests
 npm run build
 npm start         # http://localhost:3080
 ```
@@ -61,8 +61,9 @@ Copy `.env.example` to `.env` and set `FIREWORKS_API_KEY` to enable live Firewor
 - **Observed throughput metric:** Displayed `tok/s` is end-to-end observed output throughput (`completion_tokens / total_http_latency_s`), including network round-trip.
 - **In-memory rate limiting:** Single-instance per-IP rate limiting (60/15m on `/api/analyze`, 20/15m on live Fireworks) and SHA-256 LRU caching are designed for demo protection rather than distributed multi-region enforcement.
 
-## Live Demo
+## Live Demo & Walkthrough Video
 
+- **2-Minute Demo Video (YouTube):** https://youtu.be/_x7RQGAtkqk
 - **Web Workbench:** https://replayguard-fireworks.onrender.com
 - **Proof & Fireworks Nexus Telemetry:** https://replayguard-fireworks.onrender.com/proof
 

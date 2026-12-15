@@ -4,3 +4,6 @@ dist/
 .env.local
 .DS_Store
 coverage/
+*.mp4
+*.mp3
+record-demo.mjs
