@@ -31,7 +31,9 @@ export function generateVitestSuite(
       operation: fixture.operation,
       direction: fixture.direction,
       status,
-      expectedValid: result?.newValid ?? status === 'pass',
+      // CI Gate semantics: fixtures valid under the old contract MUST remain valid under the new contract.
+      // Breaking changes fail CI loudly instead of asserting valid === false!
+      expectedValid: result ? result.baselineValid : true,
       schema,
       payload: fixture.payload,
     };
@@ -111,7 +113,9 @@ export function generateVitestSuite(
     '    const schema = testCase.schema;',
     '',
     "    if (testCase.status === 'endpoint_removed' || schema === null) {",
-    '      it.skip(`${title} — endpoint removed`, () => {});',
+    "      it(`${title} — endpoint removed`, () => {",
+    "        expect.fail(`Breaking change: ${testCase.operation} was removed from the new OpenAPI contract.`);",
+    '      });',
     '      continue;',
     '    }',
     '',

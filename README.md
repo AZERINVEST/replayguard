@@ -7,13 +7,13 @@ Proof-based API & Webhook Compatibility Engine built for the **Fireworks Ultra-f
 
 ## Why ReplayGuard?
 
-Schema linters tell you an API change *might* be risky. **ReplayGuard proves which real client payloads actually break.**
+Schema linters tell you an API change *might* be risky. **ReplayGuard proves which captured client fixtures actually break.**
 
-1. **Deterministic OpenAPI 3.x Diff (`src/core/openapi-diff.ts`):** Cycle-safe `$ref` resolution across YAML/JSON specs detecting removed operations, removed fields, type mutations (`string → integer`), enum narrowing, newly required fields, nullable removals, and tightened constraints.
-2. **Historical Payload Replay Engine (`src/core/replay-engine.ts`):** Replays real saved JSON requests, responses, and webhooks against both Old and New schemas with Ajv v8 + `ajv-formats`, surfacing exact failing JSONPaths and a canonical deterministic **SHA-256** verification digest.
-3. **Strict AI Separation + Fireworks Nexus Auto (`src/core/fireworks-client.ts`):** The deterministic engine decides `PASS / FAIL` (zero LLM hallucination). Fireworks open-weight inference explains real-world client impact and generates a backwards-compatible TypeScript `adaptRequest` migration shim.
-4. **Runnable CI Regression Suite (`src/core/vitest-generator.ts`):** Exports a standalone, self-contained `vitest` regression test file ready for CI/CD.
-5. **CLI + Live Web Workbench (`src/cli.ts`, `src/server.ts`, `public/index.html`):** Run locally in CI (`replayguard check`) or interactively in the browser with 3 instant 1-click `#DEMO` presets and a dedicated `/proof` tab.
+1. **Deterministic OpenAPI 3.x Diff (`src/core/openapi-diff.ts`):** Cycle-safe `$ref` resolution (including `components/schemas`, `requestBodies`, `responses`, `allOf`, OpenAPI 3.0 `nullable: true` & boolean `exclusiveMinimum/Maximum`, and `{param}` path matching) across YAML/JSON specs.
+2. **Captured Payload Replay Engine (`src/core/replay-engine.ts`):** Replays captured JSON requests, responses, and webhooks against both Old and New schemas with Ajv v8 + `ajv-formats`, surfacing exact failing JSONPaths and a canonical deterministic **SHA-256** verification digest.
+3. **Zero-LLM-Dependency for Compatibility Verdicts + Fireworks Nexus Auto (`src/core/fireworks-client.ts`):** Ajv determines `PASS / FAIL`; Fireworks Nexus Auto (`model: "auto"`, open weights only) explains client impact and suggests migration adapters.
+4. **Deterministic Migration Safety Gate (`src/core/migration-verifier.ts`):** Zero-eval safety verifier that classifies failing fixtures as `SAFE_MIGRATED`, `BLOCKED_UNSAFE` (never silently corrupting monetary amounts, currencies, statuses, or tools), or `MANUAL_REVIEW`.
+5. **Runnable CI Regression Gate (`src/core/vitest-generator.ts`):** Exports a standalone `vitest` suite where baseline-valid fixtures assert `valid === true` (so breaking changes fail CI loudly!).
 
 ---
 
@@ -54,7 +54,17 @@ Copy `.env.example` to `.env` and set `FIREWORKS_API_KEY` to enable live Firewor
 
 ---
 
-## Architecture
+## Limitations & Honest Disclosure
+
+- **Schema vs. business semantics:** Ajv replay proves JSON Schema / OpenAPI contract compatibility; it does not execute backend business logic or database constraints.
+- **Fixture coverage:** Proof quality scales with how well your captured fixtures represent production traffic (built-in `#DEMO` presets use realistic synthetic fixtures).
+- **Observed throughput metric:** Displayed `tok/s` is end-to-end observed output throughput (`completion_tokens / total_http_latency_s`), including network round-trip.
+- **In-memory rate limiting:** Single-instance per-IP rate limiting (60/15m on `/api/analyze`, 20/15m on live Fireworks) and SHA-256 LRU caching are designed for demo protection rather than distributed multi-region enforcement.
+
+## Live Demo
+
+- **Web Workbench:** https://replayguard-fireworks.onrender.com
+- **Proof & Fireworks Nexus Telemetry:** https://replayguard-fireworks.onrender.com/proof
 
 ```
 Old OpenAPI 3.x + New OpenAPI 3.x + Real JSON Payloads

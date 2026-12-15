@@ -550,10 +550,10 @@
     </div>
     <div class="nav-group">
       <nav class="seg" role="tablist" aria-label="Workspace views">
-        <button class="seg-btn active" role="tab" data-view="replay" onclick="switchView('replay', this)">Replay Workbench</button>
-        <button class="seg-btn" role="tab" data-view="diff" onclick="switchView('diff', this)">Contract Diff</button>
-        <button class="seg-btn" role="tab" data-view="vitest" onclick="switchView('vitest', this)">Vitest &amp; Shim</button>
-        <button class="seg-btn" role="tab" data-view="proof" onclick="switchView('proof', this)">Proof &amp; Nexus</button>
+        <button class="seg-btn active" role="tab" aria-selected="true" data-view="replay" onclick="switchView('replay', this)">Replay Workbench</button>
+        <button class="seg-btn" role="tab" aria-selected="false" data-view="diff" onclick="switchView('diff', this)">Contract Diff</button>
+        <button class="seg-btn" role="tab" aria-selected="false" data-view="vitest" onclick="switchView('vitest', this)">Vitest &amp; Shim</button>
+        <button class="seg-btn" role="tab" aria-selected="false" data-view="proof" onclick="switchView('proof', this)">Proof &amp; Nexus</button>
       </nav>
       <button class="ctrl-btn" id="themeBtn" onclick="toggleTheme()">Dark</button>
     </div>
@@ -561,10 +561,11 @@
 </header>
 
 <main class="wrap">
+  <div id="replayChrome">
   <div class="head-row">
     <div>
       <h1>Don't guess what breaks. Prove it.</h1>
-      <p class="sub">Replay historical JSON requests and webhooks against your new OpenAPI 3.x contract with deterministic Ajv verification, then let Fireworks Nexus Auto explain impact and generate runnable Vitest regression tests.</p>
+      <p class="sub">AI explains. Deterministic replay proves. Replay captured client fixtures against your new OpenAPI 3.x contract with Ajv v8, then let Fireworks Nexus Auto analyze impact and flag unsafe migrations.</p>
     </div>
   </div>
 
@@ -591,7 +592,7 @@
       <textarea id="newSpecInput" spellcheck="false"></textarea>
     </div>
     <div>
-      <label class="field-lbl" for="fixturesInput">Historical Payloads (JSON array)</label>
+      <label class="field-lbl" for="fixturesInput">Captured Payload Fixtures (JSON array)</label>
       <textarea id="fixturesInput" spellcheck="false"></textarea>
     </div>
     <div class="custom-actions">
@@ -614,11 +615,11 @@
   <!-- Flat 1px KPI Strip -->
   <section class="kpi-strip" aria-label="Replay summary">
     <div class="kpi">
-      <div class="kpi-lbl">Confirmed broken payloads</div>
+      <div class="kpi-lbl">Confirmed incompatible fixtures</div>
       <div class="kpi-val c-red" id="kpiBroken">—</div>
     </div>
     <div class="kpi">
-      <div class="kpi-lbl">Verified passing payloads</div>
+      <div class="kpi-lbl">Verified compatible fixtures</div>
       <div class="kpi-val c-green" id="kpiPassed">—</div>
     </div>
     <div class="kpi">
@@ -630,10 +631,11 @@
       <div class="kpi-val" id="kpiOps">—</div>
     </div>
     <div class="kpi">
-      <div class="kpi-lbl">Fireworks Nexus analysis</div>
+      <div class="kpi-lbl">Observed output throughput</div>
       <div class="kpi-val c-accent" id="kpiFwMode">—</div>
     </div>
   </section>
+  </div>
 
   <!-- VIEW 1: REPLAY WORKBENCH -->
   <section id="view-replay" class="view-panel active">
@@ -688,6 +690,13 @@
 
   <!-- VIEW 3: VITEST SUITE & MIGRATION SHIM -->
   <section id="view-vitest" class="view-panel">
+    <div class="surface-box" style="margin-bottom:16px;">
+      <div class="box-head">
+        <h2 class="box-title">Deterministic Migration Safety Gate (Zero-Eval Verifier)</h2>
+        <span class="preset-label" id="migSafetySummary">Verifies safe transforms &amp; blocks data-corrupting patches</span>
+      </div>
+      <div class="inspector-body" id="migSafetyBox"></div>
+    </div>
     <div class="two-col">
       <div class="surface-box">
         <div class="box-head">
@@ -804,14 +813,20 @@
 
   function switchView(view, btn) {
     document.querySelectorAll('.view-panel').forEach(p => p.classList.remove('active'));
-    document.querySelectorAll('nav .seg-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('nav .seg-btn').forEach(b => {
+      b.classList.remove('active');
+      b.setAttribute('aria-selected', 'false');
+    });
     const panel = document.getElementById('view-' + view);
     if (panel) panel.classList.add('active');
-    if (btn) btn.classList.add('active');
-    else {
-      const targetBtn = document.querySelector('nav .seg-btn[data-view="' + view + '"]');
-      if (targetBtn) targetBtn.classList.add('active');
+    const activeBtn = btn || document.querySelector('nav .seg-btn[data-view="' + view + '"]');
+    if (activeBtn) {
+      activeBtn.classList.add('active');
+      activeBtn.setAttribute('aria-selected', 'true');
     }
+    const chrome = document.getElementById('replayChrome');
+    if (chrome) chrome.style.display = (view === 'replay') ? '' : 'none';
+    window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   function toggleCustomEditor() {
@@ -919,13 +934,14 @@
     banner.className = 'verdict ' + (totalBreaks > 0 ? 'fail' : 'pass');
 
     document.getElementById('verdictTitle').textContent = totalBreaks > 0
-      ? totalBreaks + ' / ' + report.replay.total + ' real payloads broke against the new contract'
-      : 'All ' + report.replay.passed + ' / ' + report.replay.total + ' real payloads passed compatibility replay';
+      ? totalBreaks + ' / ' + report.replay.total + ' captured fixtures confirmed incompatible with new contract'
+      : 'All ' + report.replay.passed + ' / ' + report.replay.total + ' captured fixtures verified compatible';
     document.getElementById('verdictSub').textContent = fireworks.executiveSummary;
+    const cachedLabel = fireworks.cached ? ' · cached' : '';
     document.getElementById('verdictMeta').innerHTML =
       '<div>Proof SHA-256: <strong class="mono">' + escapeHtml(report.sha256.slice(0, 16)) + '...</strong></div>' +
       '<div>AI Layer: <strong>' + (fireworks.mode === 'live'
-        ? 'Fireworks Live (' + escapeHtml(fireworks.latencyMs) + 'ms' + (fireworks.tokensPerSec ? ' · ' + escapeHtml(fireworks.tokensPerSec) + ' tok/s' : '') + ')'
+        ? 'Fireworks Live (' + (fireworks.tokensPerSec ? escapeHtml(fireworks.tokensPerSec) + ' tok/s · ' : '') + escapeHtml(fireworks.latencyMs) + 'ms' + cachedLabel + ')'
         : 'Deterministic Engine') + '</strong></div>';
 
     document.getElementById('kpiBroken').textContent = totalBreaks + ' / ' + report.replay.total;
@@ -933,14 +949,35 @@
     document.getElementById('kpiChanges').textContent = String(report.changes.length);
     document.getElementById('kpiOps').textContent = String(report.operationsAnalyzed);
     document.getElementById('kpiFwMode').textContent = fireworks.mode === 'live'
-      ? fireworks.latencyMs + ' ms' + (fireworks.tokensPerSec ? ' · ' + fireworks.tokensPerSec + ' t/s' : '')
+      ? (fireworks.tokensPerSec ? fireworks.tokensPerSec + ' tok/s' : fireworks.latencyMs + ' ms') + (fireworks.cached ? ' (cached)' : '')
       : 'Deterministic';
 
     renderFixtureList();
     renderDiffTable(report.changes);
+    renderMigrationSafety(data.migrationVerification);
     document.getElementById('vitestCodeBlock').innerHTML = highlightTs(report.vitestCode);
     document.getElementById('shimCodeBlock').innerHTML = highlightTs(fireworks.migrationShim);
     renderProofTab(report, fireworks);
+  }
+
+  function renderMigrationSafety(mv) {
+    const box = document.getElementById('migSafetyBox');
+    const sum = document.getElementById('migSafetySummary');
+    if (!mv || !Array.isArray(mv.cases)) {
+      box.innerHTML = '<div class="sub">No migration safety data.</div>';
+      return;
+    }
+    sum.textContent = mv.safeMigrated + ' safe · ' + mv.blockedUnsafe + ' blocked (unsafe) · ' + mv.manualReview + ' review · SHA ' + mv.sha256.slice(0, 10);
+    box.innerHTML = mv.cases.map(c => {
+      const cls = c.verdict === 'SAFE_MIGRATED' ? 'var(--green)'
+        : c.verdict === 'BLOCKED_UNSAFE' ? 'var(--red)' : 'var(--amber)';
+      const bg = c.verdict === 'SAFE_MIGRATED' ? 'var(--green-soft)'
+        : c.verdict === 'BLOCKED_UNSAFE' ? 'var(--red-soft)' : 'var(--amber-soft)';
+      return '<div class="failure-item" style="background:' + bg + ';border-left-color:' + cls + ';">' +
+        '<div style="font-weight:700;color:' + cls + ';">' + escapeHtml(c.verdict) + ' · ' + escapeHtml(c.label) + ' (' + escapeHtml(c.fixtureId) + ')</div>' +
+        '<div>' + escapeHtml(c.reason) + '</div>' +
+      '</div>';
+    }).join('');
   }
 
   function filterFixtures(cat, btn) {
@@ -1062,10 +1099,11 @@
       '<div class="field-lbl">Fireworks Nexus Auto Call Metadata</div>' +
       '<pre class="code-block">' + highlightJson({
         mode: fireworks.mode,
+        cached: Boolean(fireworks.cached),
         provider: fireworks.provider,
         model: fireworks.model,
         latencyMs: fireworks.latencyMs,
-        tokensPerSec: fireworks.tokensPerSec || 0,
+        observedOutputThroughputTokPerSec: fireworks.tokensPerSec || 0,
         promptTokens: fireworks.promptTokens,
         completionTokens: fireworks.completionTokens,
         requestId: fireworks.requestId,

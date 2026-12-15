@@ -27,6 +27,8 @@ export interface FireworksAnalysis {
   executiveSummary: string;
   clientImpacts: FireworksClientImpact[];
   migrationShim: string;
+  /** True when served from the deterministic SHA-256 cache. */
+  cached?: boolean;
   /** Present only when `mode === 'deterministic-fallback'`. */
   fallbackReason?: string;
 }
@@ -153,7 +155,8 @@ const SYSTEM_PROMPT = [
   '  "executiveSummary": a string of 2-4 sentences describing the migration risk and what to do first,',
   '  "clientImpacts": an array of objects {"fixtureId": string, "impact": string, "fix": string},',
   '    one entry per failing fixture, referencing only fixtureIds present in the input,',
-  '  "migrationShim": a TypeScript source string containing a backwards-compatible request adapter.',
+  '  "migrationShim": a TypeScript source string containing a SAFE backwards-compatible request adapter.',
+  'CRITICAL SAFETY RULE: NEVER silently remap semantic enums (e.g. pending -> succeeded, gbp -> usd, http_request -> search), NEVER clamp monetary amounts (e.g. 42.5 -> 100 or 75 -> 100), and NEVER hardcode static idempotency keys that cause duplicate-payment collisions. For financial/semantic breaks, throw an explicit UnsafeMigrationError or document in MANUAL_MIGRATION_NOTES.',
   'Be concrete about field names, old values and new values. Do not invent failures.',
 ].join('\n');
 
@@ -685,12 +688,24 @@ function collectShimData(changes: ContractChange[]): ShimData {
 
     switch (change.kind) {
       case 'required_added': {
+        if (/(idempotency|trace|token|secret|key)/i.test(relative)) {
+          data.manual.push(
+            `BLOCKED (${change.operation}): Required field "${relative}" must be generated per-request by caller (static default would cause collisions).`,
+          );
+          break;
+        }
         ensureOperation(change.operation);
         data.requiredDefaults[change.operation] ??= {};
         data.requiredDefaults[change.operation][relative] = placeholderFor(relative);
         break;
       }
       case 'type_mutation': {
+        if (/(amount|price|total|balance|customer_id|user_id|account_id)/i.test(relative)) {
+          data.manual.push(
+            `BLOCKED (${change.operation}): Type change at "${relative}" (${change.summary}) requires an explicit lookup table or unit-conversion rule (blind coercion risks corrupting data).`,
+          );
+          break;
+        }
         const target = coercionTarget(change.newValue);
         if (!target) {
           data.manual.push(`Type change at ${relative} needs manual migration: ${change.summary}`);
@@ -702,25 +717,15 @@ function collectShimData(changes: ContractChange[]): ShimData {
         break;
       }
       case 'enum_incompatible': {
-        const remap = enumRemap(change.oldValue, change.newValue);
-        if (!remap) {
-          data.manual.push(`Enum change at ${relative} needs manual migration: ${change.summary}`);
-          break;
-        }
-        ensureOperation(change.operation);
-        data.enumRemaps[change.operation] ??= {};
-        data.enumRemaps[change.operation][relative] = remap;
+        data.manual.push(
+          `BLOCKED: Enum narrowed at "${relative}" (${change.summary}). Never blindly remap removed enum values — define explicit business-logic mapping.`,
+        );
         break;
       }
       case 'constraint_tightened': {
-        const bounds = numericBounds(change);
-        if (!bounds) {
-          data.manual.push(`Constraint at ${relative} needs manual migration: ${change.summary}`);
-          break;
-        }
-        ensureOperation(change.operation);
-        data.bounds[change.operation] ??= {};
-        data.bounds[change.operation][relative] = bounds;
+        data.manual.push(
+          `BLOCKED: Constraint tightened at "${relative}" (${change.summary}). Never silently clamp numeric/monetary values or rewrite identifiers.`,
+        );
         break;
       }
       case 'field_removed': {

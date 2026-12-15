@@ -141,26 +141,47 @@ function resolveChildren(
  * accept `null` the way the source contract intended.
  */
 function normalizeNullable(schema: OpenAPISchema): OpenAPISchema {
-  if (schema.nullable !== true) {
-    return schema;
+  let current: OpenAPISchema = schema;
+
+  // OpenAPI 3.0 boolean exclusiveMinimum/exclusiveMaximum -> JSON Schema draft-07 numeric
+  if (current.exclusiveMinimum === true && typeof current.minimum === 'number') {
+    const { minimum, ...rest } = current;
+    current = { ...rest, exclusiveMinimum: minimum };
+  } else if (current.exclusiveMinimum === false) {
+    const { exclusiveMinimum, ...rest } = current;
+    void exclusiveMinimum;
+    current = rest;
   }
 
-  const declared = schema.type;
+  if (current.exclusiveMaximum === true && typeof current.maximum === 'number') {
+    const { maximum, ...rest } = current;
+    current = { ...rest, exclusiveMaximum: maximum };
+  } else if (current.exclusiveMaximum === false) {
+    const { exclusiveMaximum, ...rest } = current;
+    void exclusiveMaximum;
+    current = rest;
+  }
+
+  if (current.nullable !== true) {
+    return current;
+  }
+
+  const declared = current.type;
   if (typeof declared === 'string') {
-    const { nullable, ...rest } = schema;
+    const { nullable, ...rest } = current;
     void nullable;
     return { ...rest, type: [declared, 'null'] };
   }
   if (Array.isArray(declared)) {
     const types = declared.filter((type): type is string => typeof type === 'string');
     if (!types.includes('null')) {
-      const { nullable, ...rest } = schema;
+      const { nullable, ...rest } = current;
       void nullable;
       return { ...rest, type: [...types, 'null'] };
     }
   }
 
-  return schema;
+  return current;
 }
 
 function refName(ref: string): string | undefined {
@@ -178,6 +199,26 @@ function refName(ref: string): string | undefined {
  * Extract the request or response schema for an operation such as
  * `"GET /pets"` (also accepts `"get /pets"` or `"GET:/pets"`).
  */
+function resolveComponentRef<T>(
+  spec: OpenAPISpec,
+  node: T | undefined,
+  section: 'requestBodies' | 'responses',
+): T | undefined {
+  if (!isRecord(node) || typeof node.$ref !== 'string') {
+    return node;
+  }
+  const prefix = `#/components/${section}/`;
+  if (!node.$ref.startsWith(prefix)) {
+    return node;
+  }
+  const name = node.$ref.slice(prefix.length).replace(/~1/g, '/').replace(/~0/g, '~');
+  const bucket = spec.components?.[section];
+  if (isRecord(bucket) && Object.hasOwn(bucket, name) && isRecord(bucket[name])) {
+    return bucket[name] as T;
+  }
+  return node;
+}
+
 export function getOperationSchema(
   spec: OpenAPISpec,
   operation: string,
@@ -190,10 +231,12 @@ export function getOperationSchema(
   }
 
   if (direction === 'request') {
-    return pickMediaSchema(entry.operation.requestBody?.content);
+    const reqBody = resolveComponentRef(spec, entry.operation.requestBody, 'requestBodies');
+    return pickMediaSchema(reqBody?.content);
   }
 
-  const response = pickResponse(entry.operation.responses, statusCode);
+  const rawResponse = pickResponse(entry.operation.responses, statusCode);
+  const response = resolveComponentRef(spec, rawResponse, 'responses');
   return response ? pickMediaSchema(response.content) : undefined;
 }
 
@@ -203,10 +246,24 @@ interface OperationEntry {
   operation: OpenAPIOperation;
 }
 
+function matchPathTemplate(template: string, concrete: string): boolean {
+  const tSegs = template.split('/').filter(Boolean);
+  const cSegs = concrete.split('/').filter(Boolean);
+  if (tSegs.length !== cSegs.length) return false;
+  return tSegs.every((seg, i) => (seg.startsWith('{') && seg.endsWith('}')) || seg === cSegs[i]);
+}
+
 function findOperation(spec: OpenAPISpec, operation: string): OperationEntry | undefined {
   const { method, path } = splitOperationKey(operation);
   const paths = spec.paths ?? {};
-  const item = paths[path];
+  let matchedPath = Object.hasOwn(paths, path) ? path : undefined;
+  if (!matchedPath) {
+    matchedPath = Object.keys(paths).find((tpl) => tpl.includes('{') && matchPathTemplate(tpl, path));
+  }
+  if (!matchedPath) {
+    return undefined;
+  }
+  const item = paths[matchedPath];
   if (!item) {
     return undefined;
   }
@@ -215,7 +272,7 @@ function findOperation(spec: OpenAPISpec, operation: string): OperationEntry | u
   for (const candidate of candidates) {
     const value = (item as Record<string, unknown>)[candidate];
     if (isRecord(value)) {
-      return { method: candidate, path, operation: value as OpenAPIOperation };
+      return { method: candidate, path: matchedPath, operation: value as OpenAPIOperation };
     }
   }
 
@@ -383,6 +440,33 @@ interface SchemaContext {
   path: string;
 }
 
+function flattenAllOf(schema: OpenAPISchema): OpenAPISchema {
+  if (!Array.isArray(schema.allOf) || schema.allOf.length === 0) {
+    return schema;
+  }
+  const mergedProps: Record<string, OpenAPISchema> = { ...(schema.properties ?? {}) };
+  const mergedReq = new Set<string>(Array.isArray(schema.required) ? schema.required : []);
+  let mergedType = schema.type;
+  for (const part of schema.allOf) {
+    const flat = flattenAllOf(part);
+    if (flat.properties) {
+      Object.assign(mergedProps, flat.properties);
+    }
+    if (Array.isArray(flat.required)) {
+      for (const req of flat.required) mergedReq.add(req);
+    }
+    if (!mergedType && flat.type) mergedType = flat.type;
+  }
+  const { allOf, ...rest } = schema;
+  void allOf;
+  return {
+    ...rest,
+    ...(mergedType ? { type: mergedType } : {}),
+    ...(Object.keys(mergedProps).length > 0 ? { properties: mergedProps } : {}),
+    ...(mergedReq.size > 0 ? { required: [...mergedReq] } : {}),
+  };
+}
+
 function compareSchemas(
   oldSpec: OpenAPISpec,
   newSpec: OpenAPISpec,
@@ -391,8 +475,8 @@ function compareSchemas(
   context: SchemaContext,
   changes: ContractChange[],
 ): void {
-  const oldSchema = resolveSchema(oldSpec, oldRaw);
-  const newSchema = resolveSchema(newSpec, newRaw);
+  const oldSchema = flattenAllOf(resolveSchema(oldSpec, oldRaw));
+  const newSchema = flattenAllOf(resolveSchema(newSpec, newRaw));
 
   compareTypes(oldSchema, newSchema, context, changes);
   compareEnums(oldSchema, newSchema, context, changes);
@@ -404,6 +488,12 @@ function compareSchemas(
   if (oldItems && newItems) {
     compareSchemas(oldSpec, newSpec, oldItems, newItems,
       { ...context, path: `${context.path}[]` }, changes);
+  } else if (oldItems && !newItems) {
+    emit(changes, 'field_removed', context.direction, context.operation, `${context.path}[]`,
+      oldItems, null, 'Array items schema was removed.');
+  } else if (!oldItems && newItems && context.direction === 'request') {
+    emit(changes, 'constraint_tightened', context.direction, context.operation, `${context.path}[]`,
+      null, newItems, 'Array items schema constraint was introduced for a request array.');
   }
 }
 
@@ -467,6 +557,9 @@ function compareEnums(
   if (!oldEnum && newEnum && context.direction === 'request') {
     emit(changes, 'enum_incompatible', context.direction, context.operation, context.path,
       null, newEnum, 'Enum constraint introduced for a request field.');
+  } else if (oldEnum && !newEnum && context.direction === 'response') {
+    emit(changes, 'enum_incompatible', context.direction, context.operation, context.path,
+      oldEnum, null, 'Response enum constraint was removed (unbounded values may now be returned).');
   }
 }
 

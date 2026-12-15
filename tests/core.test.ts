@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as ts from 'typescript';
 
 import { analyzeWithFireworks } from '../src/core/fireworks-client.js';
-import { parseSpec, resolveSchema } from '../src/core/openapi-diff.js';
+import { verifyMigrationSafety } from '../src/core/migration-verifier.js';
+import { diffOpenApiSpecs, parseSpec, resolveSchema } from '../src/core/openapi-diff.js';
 import { runReplay } from '../src/core/replay-engine.js';
 import { DEMO_PRESETS, getPresetById } from '../src/demos/presets.js';
 import type {
@@ -275,7 +276,7 @@ describe('determinism and codegen', () => {
     expect(code).toContain("import AjvImport from 'ajv';");
     expect(code).toContain('describe(');
     expect(code).toContain('it(');
-    expect(code).toContain('it.skip(');
+    expect(code).toContain('expect.fail(');
     expect(code).toContain('endpoint removed');
 
     for (const preset of DEMO_PRESETS) {
@@ -287,6 +288,82 @@ describe('determinism and codegen', () => {
     }
 
     expect(syntaxErrors(code)).toEqual([]);
+  });
+
+  it('v1.2: resolves component requestBody $ref, OpenAPI 3.0 exclusiveMinimum: true, and allOf diff', () => {
+    const oldSpec = parseSpec({
+      openapi: '3.0.3',
+      info: { title: 'V1', version: '1.0.0' },
+      components: {
+        requestBodies: {
+          OrderBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  allOf: [
+                    { type: 'object', properties: { n: { type: 'number', minimum: 0, exclusiveMinimum: true } } },
+                    { type: 'object', properties: { tag: { type: 'string' } } },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+      paths: {
+        '/orders/{id}': {
+          post: { requestBody: { $ref: '#/components/requestBodies/OrderBody' } },
+        },
+      },
+    });
+    const newSpec = parseSpec({
+      openapi: '3.0.3',
+      info: { title: 'V2', version: '2.0.0' },
+      components: {
+        requestBodies: {
+          OrderBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  allOf: [
+                    { type: 'object', properties: { n: { type: 'number', minimum: 0, exclusiveMinimum: true } } },
+                    { type: 'object', properties: { tag: { type: 'integer' } } },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+      paths: {
+        '/orders/{id}': {
+          post: { requestBody: { $ref: '#/components/requestBodies/OrderBody' } },
+        },
+      },
+    });
+
+    const diff = diffOpenApiSpecs(oldSpec, newSpec);
+    expect(diff.changes.some((c) => c.kind === 'type_mutation' && c.jsonPath.includes('tag'))).toBe(true);
+
+    const replay = runReplay(oldSpec, newSpec, [
+      { id: 'c1', label: 'Concrete path', operation: 'POST /orders/ord_1001', direction: 'request', payload: { n: 5, tag: 'ok' } },
+    ]);
+    expect(replay.replay.endpointRemoved).toBe(0);
+    expect(replay.replay.broken).toBe(1);
+  });
+
+  it('v1.2: migration safety gate blocks unsafe payment mutations and verifies safe defaults', () => {
+    const payPreset = getPresetById('payment-webhook')!;
+    const payReport = reportFor('payment-webhook');
+    const paySafety = verifyMigrationSafety(parseSpec(payPreset.newSpecYaml), payReport);
+    expect(paySafety.blockedUnsafe).toBeGreaterThanOrEqual(3);
+    expect(paySafety.safeMigrated).toBe(0);
+
+    const ordPreset = getPresetById('order-fulfillment')!;
+    const ordReport = reportFor('order-fulfillment');
+    const ordSafety = verifyMigrationSafety(parseSpec(ordPreset.newSpecYaml), ordReport);
+    expect(ordSafety.safeMigrated).toBeGreaterThanOrEqual(1);
+    expect(ordSafety.blockedUnsafe).toBeGreaterThanOrEqual(2);
   });
 });
 

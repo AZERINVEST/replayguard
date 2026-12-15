@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { analyzeWithFireworks } from './core/fireworks-client.js';
 import type { FireworksAnalysis } from './core/fireworks-client.js';
+import { verifyMigrationSafety } from './core/migration-verifier.js';
 import { parseSpec } from './core/openapi-diff.js';
 import { runReplay } from './core/replay-engine.js';
 import type { AnalysisReport, OpenAPISpec, ReplayFixture } from './core/types.js';
@@ -22,32 +23,69 @@ const VERSION = '1.0.0';
 const DEFAULT_MODEL = 'auto';
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FIXTURES = 200;
+const ANALYZE_RATE_WINDOW_MS = 15 * 60 * 1000;
+const ANALYZE_RATE_MAX_PER_IP = 60;
 const FW_RATE_WINDOW_MS = 15 * 60 * 1000;
 const FW_RATE_MAX_PER_IP = 20;
+const FW_GLOBAL_HOURLY_MAX = 100;
 const FW_CACHE_MAX = 64;
+const MAX_BUCKET_ENTRIES = 1000;
 
+const analyzeRateBuckets = new Map<string, { count: number; resetAt: number }>();
 const fwRateBuckets = new Map<string, { count: number; resetAt: number }>();
+let fwGlobalBucket = { count: 0, resetAt: Date.now() + 60 * 60 * 1000 };
 const fwCache = new Map<string, FireworksAnalysis>();
+
+function pruneBuckets(map: Map<string, { count: number; resetAt: number }>, now: number): void {
+  if (map.size < MAX_BUCKET_ENTRIES) return;
+  for (const [k, v] of map.entries()) {
+    if (now >= v.resetAt) map.delete(k);
+  }
+  if (map.size >= MAX_BUCKET_ENTRIES) map.clear();
+}
 
 function getClientIp(req: IncomingMessage): string {
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim().length > 0) {
-    return xff.split(',')[0].trim();
+    // Use rightmost Render-appended IP (leftmost is client-spoofable)
+    const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
   }
   return req.socket.remoteAddress || 'unknown';
 }
 
+function allowAnalyzeRequest(ip: string): boolean {
+  const now = Date.now();
+  pruneBuckets(analyzeRateBuckets, now);
+  const entry = analyzeRateBuckets.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    analyzeRateBuckets.set(ip, { count: 1, resetAt: now + ANALYZE_RATE_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= ANALYZE_RATE_MAX_PER_IP) return false;
+  entry.count += 1;
+  return true;
+}
+
 function allowLiveFireworks(ip: string): boolean {
   const now = Date.now();
+  pruneBuckets(fwRateBuckets, now);
+  if (now >= fwGlobalBucket.resetAt) {
+    fwGlobalBucket = { count: 0, resetAt: now + 60 * 60 * 1000 };
+  }
+  if (fwGlobalBucket.count >= FW_GLOBAL_HOURLY_MAX) return false;
+
   const entry = fwRateBuckets.get(ip);
   if (!entry || now >= entry.resetAt) {
     fwRateBuckets.set(ip, { count: 1, resetAt: now + FW_RATE_WINDOW_MS });
+    fwGlobalBucket.count += 1;
     return true;
   }
   if (entry.count >= FW_RATE_MAX_PER_IP) {
     return false;
   }
   entry.count += 1;
+  fwGlobalBucket.count += 1;
   return true;
 }
 
@@ -311,6 +349,12 @@ function isSpecInput(value: unknown): value is string | object {
 }
 
 async function handleAnalyze(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const clientIp = getClientIp(req);
+  if (!allowAnalyzeRequest(clientIp)) {
+    sendJson(res, 429, { error: 'Rate limit exceeded for /api/analyze. Please wait before retrying.' }, true);
+    return;
+  }
+
   let body: unknown;
   try {
     body = await readJsonBody(req);
@@ -387,15 +431,18 @@ async function handleAnalyze(req: IncomingMessage, res: ServerResponse): Promise
   }
 
   let report: AnalysisReport;
+  let newDocument: OpenAPISpec;
   try {
     const oldDocument = parseSpec(oldInput);
-    const newDocument: OpenAPISpec = parseSpec(newInput);
+    newDocument = parseSpec(newInput);
 
     report = runReplay(oldDocument, newDocument, parsedFixtures);
   } catch (error) {
     sendJson(res, 400, { error: messageOf(error) }, true);
     return;
   }
+
+  const migrationVerification = verifyMigrationSafety(newDocument, report);
 
   let fireworks: FireworksAnalysis;
   const activeModel = process.env.FIREWORKS_MODEL || DEFAULT_MODEL;
@@ -406,8 +453,8 @@ async function handleAnalyze(req: IncomingMessage, res: ServerResponse): Promise
   } else {
     const cached = getCachedFireworks(cacheKey);
     if (cached) {
-      fireworks = cached;
-    } else if (!allowLiveFireworks(getClientIp(req))) {
+      fireworks = { ...cached, cached: true };
+    } else if (!allowLiveFireworks(clientIp)) {
       fireworks = await analyzeWithFireworks(report, {
         forceDeterministic: true,
         fallbackReason: 'Rate limit reached for live AI analysis; served deterministic proof.',
@@ -420,7 +467,7 @@ async function handleAnalyze(req: IncomingMessage, res: ServerResponse): Promise
     }
   }
 
-  sendJson(res, 200, { report, fireworks }, true);
+  sendJson(res, 200, { report, fireworks, migrationVerification }, true);
 }
 
 /* ------------------------------------------------------------------ */
