@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -555,7 +555,7 @@
         <button class="seg-btn" role="tab" data-view="vitest" onclick="switchView('vitest', this)">Vitest &amp; Shim</button>
         <button class="seg-btn" role="tab" data-view="proof" onclick="switchView('proof', this)">Proof &amp; Nexus</button>
       </nav>
-      <button class="ctrl-btn" id="themeBtn" onclick="toggleTheme()">Light</button>
+      <button class="ctrl-btn" id="themeBtn" onclick="toggleTheme()">Dark</button>
     </div>
   </div>
 </header>
@@ -792,9 +792,9 @@
   }
   (function initTheme() {
     const saved = localStorage.getItem('rg_theme');
-    if (saved === 'light') {
-      document.documentElement.setAttribute('data-theme', 'light');
-      document.getElementById('themeBtn').textContent = 'Dark';
+    if (saved === 'dark') {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      document.getElementById('themeBtn').textContent = 'Light';
     }
   })();
 
