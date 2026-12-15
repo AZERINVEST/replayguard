@@ -86,7 +86,8 @@ describe('ReplayGuard server', () => {
     const body = (await response.json()) as HealthResponse;
     expect(body.ok).toBe(true);
     expect(body.service).toBe('replayguard');
-    expect(body.version).toBe('1.0.0');
+    expect(body.version).toBe('1.2.1');
+    expect(typeof (body as Record<string, unknown>).commit).toBe('string');
     expect(typeof body.fireworksConfigured).toBe('boolean');
     expect(typeof body.model).toBe('string');
     expect(body.model.length).toBeGreaterThan(0);

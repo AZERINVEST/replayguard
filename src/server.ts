@@ -5,7 +5,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { analyzeWithFireworks } from './core/fireworks-client.js';
+import { analyzeWithFireworks, enforceMigrationSafetyGate } from './core/fireworks-client.js';
 import type { FireworksAnalysis } from './core/fireworks-client.js';
 import { verifyMigrationSafety } from './core/migration-verifier.js';
 import { parseSpec } from './core/openapi-diff.js';
@@ -19,7 +19,8 @@ import type { DemoPreset } from './demos/presets.js';
 /* ------------------------------------------------------------------ */
 
 const SERVICE_NAME = 'replayguard';
-const VERSION = '1.0.0';
+const VERSION = '1.2.1';
+const BUILD_COMMIT = process.env.RENDER_GIT_COMMIT || process.env.GITHUB_SHA || 'local';
 const DEFAULT_MODEL = 'auto';
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FIXTURES = 200;
@@ -446,21 +447,30 @@ async function handleAnalyze(req: IncomingMessage, res: ServerResponse): Promise
 
   let fireworks: FireworksAnalysis;
   const activeModel = process.env.FIREWORKS_MODEL || DEFAULT_MODEL;
-  const cacheKey = `${report.sha256}:${activeModel}`;
+  const cacheKey = `${BUILD_COMMIT}:${report.sha256}:${activeModel}`;
 
   if (useFireworks === false) {
-    fireworks = await analyzeWithFireworks(report, { forceDeterministic: true });
+    fireworks = enforceMigrationSafetyGate(
+      await analyzeWithFireworks(report, { forceDeterministic: true }),
+      migrationVerification,
+    );
   } else {
     const cached = getCachedFireworks(cacheKey);
     if (cached) {
       fireworks = { ...cached, cached: true };
     } else if (!allowLiveFireworks(clientIp)) {
-      fireworks = await analyzeWithFireworks(report, {
-        forceDeterministic: true,
-        fallbackReason: 'Rate limit reached for live AI analysis; served deterministic proof.',
-      });
+      fireworks = enforceMigrationSafetyGate(
+        await analyzeWithFireworks(report, {
+          forceDeterministic: true,
+          fallbackReason: 'Rate limit reached for live AI analysis; served deterministic proof.',
+        }),
+        migrationVerification,
+      );
     } else {
-      fireworks = await analyzeWithFireworks(report);
+      fireworks = enforceMigrationSafetyGate(
+        await analyzeWithFireworks(report),
+        migrationVerification,
+      );
       if (fireworks.mode === 'live') {
         setCachedFireworks(cacheKey, fireworks);
       }
@@ -546,6 +556,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
             ok: true,
             service: SERVICE_NAME,
             version: VERSION,
+            commit: BUILD_COMMIT,
             fireworksConfigured: Boolean(process.env.FIREWORKS_API_KEY),
             model: process.env.FIREWORKS_MODEL || DEFAULT_MODEL,
           },

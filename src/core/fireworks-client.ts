@@ -1,3 +1,4 @@
+import type { MigrationVerificationReport } from './migration-verifier.js';
 import type {
   AnalysisReport,
   ContractChange,
@@ -509,10 +510,6 @@ const REQUIRED_DEFAULTS: Record<string, Record<string, unknown>> = ${json(data.r
 
 const TYPE_COERCIONS: Record<string, Record<string, CoercionTarget>> = ${json(data.coercions)};
 
-const ENUM_REMAPS: Record<string, Record<string, Record<string, unknown>>> = ${json(data.enumRemaps)};
-
-const NUMERIC_BOUNDS: Record<string, Record<string, { minimum?: number; maximum?: number }>> = ${json(data.bounds)};
-
 const DROP_FIELDS: Record<string, string[]> = ${json(data.dropFields)};
 
 export const MANUAL_MIGRATION_NOTES: string[] = ${json(data.manual)};
@@ -599,29 +596,6 @@ export function adaptRequest(
     const value = getAtPath(next, path);
     if (value !== undefined && value !== null) {
       setAtPath(next, path, coerce(value, target));
-    }
-  }
-
-  for (const [path, remap] of Object.entries(ENUM_REMAPS[operation] ?? {})) {
-    const value = getAtPath(next, path);
-    if (typeof value === 'string' && Object.prototype.hasOwnProperty.call(remap, value)) {
-      setAtPath(next, path, remap[value]);
-    }
-  }
-
-  for (const [path, bounds] of Object.entries(NUMERIC_BOUNDS[operation] ?? {})) {
-    const value = getAtPath(next, path);
-    if (typeof value === 'number') {
-      let clamped = value;
-      if (typeof bounds.minimum === 'number' && clamped < bounds.minimum) {
-        clamped = bounds.minimum;
-      }
-      if (typeof bounds.maximum === 'number' && clamped > bounds.maximum) {
-        clamped = bounds.maximum;
-      }
-      if (clamped !== value) {
-        setAtPath(next, path, clamped);
-      }
     }
   }
 
@@ -871,4 +845,65 @@ function describeValue(value: unknown): string {
 
 function json(value: unknown): string {
   return JSON.stringify(value, null, 2);
+}
+
+/**
+ * Authoritative Migration Safety Gate:
+ * Whenever the deterministic verifier flags any BLOCKED_UNSAFE fixture,
+ * refuse to emit an executable auto-migration shim (from either live LLM
+ * or deterministic fallback) and return a fail-closed guarded artifact.
+ */
+export function enforceMigrationSafetyGate(
+  analysis: FireworksAnalysis,
+  verification: MigrationVerificationReport,
+): FireworksAnalysis {
+  if (verification.blockedUnsafe === 0 && verification.manualReview === 0) {
+    return analysis;
+  }
+
+  const blockedLines = verification.cases
+    .filter((c) => c.verdict === 'BLOCKED_UNSAFE')
+    .map((c) => `  ${JSON.stringify(`[BLOCKED_UNSAFE] ${c.fixtureId} (${c.operation}): ${c.reason}`)},`);
+  const reviewLines = verification.cases
+    .filter((c) => c.verdict === 'MANUAL_REVIEW')
+    .map((c) => `  ${JSON.stringify(`[MANUAL_REVIEW] ${c.fixtureId} (${c.operation}): ${c.reason}`)},`);
+  const safeLines = verification.cases
+    .filter((c) => c.verdict === 'SAFE_MIGRATED')
+    .map((c) => `  ${JSON.stringify(`[SAFE_MIGRATED] ${c.fixtureId} (${c.operation}): ${c.appliedOp ?? c.reason}`)},`);
+
+  const guardedShim = [
+    '/**',
+    ' * ReplayGuard Safety Gate — Auto-Migration Blocked (Fail-Closed Artifact).',
+    ` * Verification SHA-256: ${verification.sha256}`,
+    ` * Verdict: ${verification.safeMigrated} safe / ${verification.blockedUnsafe} blocked (unsafe) / ${verification.manualReview} manual review.`,
+    ' *',
+    ' * ReplayGuard refuses to emit an executable auto-patch shim when broken fixtures',
+    ' * involve monetary, currency, status, tool, or identity semantics that could',
+    ' * silently corrupt production data.',
+    ' */',
+    '',
+    'export const BLOCKED_UNSAFE_CASES: string[] = [',
+    ...blockedLines,
+    '];',
+    '',
+    'export const MANUAL_REVIEW_CASES: string[] = [',
+    ...reviewLines,
+    '];',
+    '',
+    'export const SAFE_VERIFIED_TRANSFORMS: string[] = [',
+    ...safeLines,
+    '];',
+    '',
+    'export function adaptRequest(operation: string, _payload: Record<string, unknown>): never {',
+    '  throw new Error(',
+    `    \`ReplayGuard Safety Gate: automatic migration for \${operation} is blocked (\${BLOCKED_UNSAFE_CASES.length} unsafe, \${MANUAL_REVIEW_CASES.length} manual review). Resolve BLOCKED_UNSAFE_CASES and MANUAL_REVIEW_CASES explicitly before routing traffic.\`,`,
+    '  );',
+    '}',
+    '',
+  ].join('\n');
+
+  return {
+    ...analysis,
+    migrationShim: guardedShim,
+  };
 }

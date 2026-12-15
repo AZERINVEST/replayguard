@@ -404,6 +404,9 @@ describe('Fireworks analysis', () => {
     expect(analysis.migrationShim).toContain('customer_id');
     expect(analysis.migrationShim).toContain('idempotency_key');
     expect(analysis.migrationShim).toContain('POST /v1/webhooks/payment');
+    expect(analysis.migrationShim).not.toContain('ENUM_REMAPS');
+    expect(analysis.migrationShim).not.toContain('NUMERIC_BOUNDS');
+    expect(analysis.migrationShim).not.toContain('clamped');
     expect(syntaxErrors(analysis.migrationShim)).toEqual([]);
   });
 

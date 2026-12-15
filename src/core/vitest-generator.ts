@@ -61,7 +61,7 @@ export function generateVitestSuite(
     ` * Cases: ${cases.length}`,
     ' *',
     ' * Each case replays a captured fixture against the resolved schema of the',
-    ' * current OpenAPI contract. Removed endpoints are skipped.',
+    ' * current OpenAPI contract. Removed endpoints fail CI explicitly.',
     ' */',
     '',
     "import { describe, expect, it } from 'vitest';",
