@@ -20,6 +20,7 @@ export interface FireworksAnalysis {
   provider: string;
   model: string;
   latencyMs: number;
+  tokensPerSec: number;
   promptTokens: number;
   completionTokens: number;
   requestId: string;
@@ -27,6 +28,11 @@ export interface FireworksAnalysis {
   clientImpacts: FireworksClientImpact[];
   migrationShim: string;
   /** Present only when `mode === 'deterministic-fallback'`. */
+  fallbackReason?: string;
+}
+
+export interface AnalyzeFireworksOptions {
+  forceDeterministic?: boolean;
   fallbackReason?: string;
 }
 
@@ -38,72 +44,95 @@ const REQUEST_TIMEOUT_MS = 20_000;
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
 
-export async function analyzeWithFireworks(report: AnalysisReport): Promise<FireworksAnalysis> {
+export async function analyzeWithFireworks(
+  report: AnalysisReport,
+  options: AnalyzeFireworksOptions = {},
+): Promise<FireworksAnalysis> {
   const startedAt = Date.now();
   const apiKey = process.env.FIREWORKS_API_KEY;
-  const model = process.env.FIREWORKS_MODEL || DEFAULT_MODEL;
+  const configuredModel = process.env.FIREWORKS_MODEL || DEFAULT_MODEL;
+
+  if (options.forceDeterministic) {
+    return deterministicAnalysis(
+      report,
+      startedAt,
+      configuredModel,
+      options.fallbackReason || 'Deterministic mode requested.',
+    );
+  }
 
   if (!apiKey) {
-    return deterministicAnalysis(report, startedAt, model, 'FIREWORKS_API_KEY is not set.');
+    return deterministicAnalysis(report, startedAt, configuredModel, 'FIREWORKS_API_KEY is not set.');
   }
 
-  try {
-    const baseUrl = (process.env.FIREWORKS_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'system',
-            content: SYSTEM_PROMPT,
-          },
-          {
-            role: 'user',
-            content: buildPrompt(report),
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+  const baseUrl = (process.env.FIREWORKS_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const promptText = buildPrompt(report);
+  const modelsToTry = configuredModel === 'auto' ? ['auto'] : [configuredModel, 'auto'];
 
-    if (!response.ok) {
-      throw new Error(`Fireworks returned HTTP ${response.status} ${response.statusText}`.trim());
+  let lastError: unknown;
+  for (const model of modelsToTry) {
+    try {
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: promptText },
+          ],
+        }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      if (response.status === 404 && model !== 'auto') {
+        lastError = new Error(`Fireworks returned HTTP 404 for ${model}; retrying with auto.`);
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new Error(`Fireworks returned HTTP ${response.status} ${response.statusText}`.trim());
+      }
+
+      const body = (await response.json()) as FireworksChatResponse;
+      const content = body.choices?.[0]?.message?.content;
+      if (typeof content !== 'string' || content.trim().length === 0) {
+        throw new Error('Fireworks response did not contain assistant content.');
+      }
+
+      const parsed = parseLiveContent(content);
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      const completionTokens = numberOrZero(body.usage?.completion_tokens);
+      const tokensPerSec = completionTokens > 0 ? Math.round((completionTokens / latencyMs) * 1000) : 0;
+      const requestId =
+        (typeof body.id === 'string' && body.id.length > 0 ? body.id : undefined) ??
+        response.headers.get('x-request-id') ??
+        'fireworks-live';
+
+      return {
+        mode: 'live',
+        provider: 'fireworks',
+        model: typeof body.model === 'string' && body.model.length > 0 ? body.model : model,
+        latencyMs,
+        tokensPerSec,
+        promptTokens: numberOrZero(body.usage?.prompt_tokens),
+        completionTokens,
+        requestId,
+        executiveSummary: parsed.executiveSummary,
+        clientImpacts: parsed.clientImpacts,
+        migrationShim: parsed.migrationShim,
+      };
+    } catch (error) {
+      lastError = error;
     }
-
-    const body = (await response.json()) as FireworksChatResponse;
-    const content = body.choices?.[0]?.message?.content;
-    if (typeof content !== 'string' || content.trim().length === 0) {
-      throw new Error('Fireworks response did not contain assistant content.');
-    }
-
-    const parsed = parseLiveContent(content);
-    const requestId =
-      (typeof body.id === 'string' && body.id.length > 0 ? body.id : undefined) ??
-      response.headers.get('x-request-id') ??
-      'fireworks-live';
-
-    return {
-      mode: 'live',
-      provider: 'fireworks',
-      model: typeof body.model === 'string' && body.model.length > 0 ? body.model : model,
-      latencyMs: Date.now() - startedAt,
-      promptTokens: numberOrZero(body.usage?.prompt_tokens),
-      completionTokens: numberOrZero(body.usage?.completion_tokens),
-      requestId,
-      executiveSummary: parsed.executiveSummary,
-      clientImpacts: parsed.clientImpacts,
-      migrationShim: parsed.migrationShim,
-    };
-  } catch (error) {
-    return deterministicAnalysis(report, startedAt, model, describeError(error));
   }
+
+  return deterministicAnalysis(report, startedAt, configuredModel, describeError(lastError));
 }
 
 /* ------------------------------------------------------------------ */
@@ -145,14 +174,14 @@ function buildPrompt(report: AnalysisReport): string {
       })),
     }));
 
-  return [
+  const serialized = [
     'Analyze this OpenAPI migration and produce the JSON object described in the system prompt.',
     JSON.stringify(
       {
         contract: {
           sha256: report.sha256,
           operationsAnalyzed: report.operationsAnalyzed,
-          changes: report.changes,
+          changes: report.changes.slice(0, 40),
         },
         replay: {
           total: report.replay.total,
@@ -160,13 +189,14 @@ function buildPrompt(report: AnalysisReport): string {
           passed: report.replay.passed,
           alreadyInvalid: report.replay.alreadyInvalid,
           endpointRemoved: report.replay.endpointRemoved,
-          failingFixtures: failing,
+          failingFixtures: failing.slice(0, 25),
         },
       },
       null,
       2,
     ),
   ].join('\n\n');
+  return serialized.length > 16_000 ? serialized.slice(0, 16_000) + '\n...(truncated)' : serialized;
 }
 
 function parseLiveContent(content: string): {
@@ -239,6 +269,7 @@ function deterministicAnalysis(
     provider: 'replayguard',
     model,
     latencyMs: Date.now() - startedAt,
+    tokensPerSec: 0,
     promptTokens: 0,
     completionTokens: 0,
     requestId: `deterministic-${report.sha256.slice(0, 12)}`,

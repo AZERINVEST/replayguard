@@ -39,7 +39,7 @@ function parseSpecText(input: string): unknown {
   try {
     return JSON.parse(input);
   } catch {
-    return yaml.load(input);
+    return yaml.load(input, { schema: yaml.JSON_SCHEMA });
   }
 }
 
@@ -53,41 +53,65 @@ function parseSpecText(input: string): unknown {
  * safely hand the result to Ajv or embed it in generated code.
  */
 export function resolveSchema(spec: OpenAPISpec, schema: OpenAPISchema | undefined): OpenAPISchema {
-  return resolveNode(spec, schema, new Set<string>());
+  return resolveNode(spec, schema, new Set<string>(), { depth: 0, expanded: 0 });
+}
+
+const MAX_RESOLVE_DEPTH = 32;
+const MAX_RESOLVE_NODES = 5000;
+
+interface ResolveState {
+  depth: number;
+  expanded: number;
 }
 
 function resolveNode(
   spec: OpenAPISpec,
   node: OpenAPISchema | undefined,
   stack: Set<string>,
+  state: ResolveState,
 ): OpenAPISchema {
   if (!isRecord(node)) {
     return {};
   }
 
-  const { $ref, ...siblings } = node;
-  const ref = typeof $ref === 'string' ? $ref : undefined;
-  const resolvedSiblings = resolveChildren(spec, siblings, stack);
-
-  if (!ref) {
-    return resolvedSiblings;
+  /* Depth and expanded-node caps keep adversarial specs from blowing up
+   * resolution; past the limit we collapse to the permissive schema. */
+  if (state.depth >= MAX_RESOLVE_DEPTH || state.expanded >= MAX_RESOLVE_NODES) {
+    return {};
   }
 
-  const name = refName(ref);
-  const target = name ? spec.components?.schemas?.[name] : undefined;
+  state.depth += 1;
+  state.expanded += 1;
 
-  if (!target || stack.has(ref)) {
-    return resolvedSiblings;
+  try {
+    const { $ref, ...siblings } = node;
+    const ref = typeof $ref === 'string' ? $ref : undefined;
+    const resolvedSiblings = resolveChildren(spec, siblings, stack, state);
+
+    if (!ref) {
+      return normalizeNullable(resolvedSiblings);
+    }
+
+    const name = refName(ref);
+    const schemas = spec.components?.schemas;
+    const target = name && schemas && Object.hasOwn(schemas, name) ? schemas[name] : undefined;
+
+    if (!target || stack.has(ref)) {
+      return normalizeNullable(resolvedSiblings);
+    }
+
+    const base = resolveNode(spec, target, new Set(stack).add(ref), state);
+    return normalizeNullable({ ...base, ...resolvedSiblings });
+  } finally {
+    state.depth -= 1;
   }
-
-  const base = resolveNode(spec, target, new Set(stack).add(ref));
-  return { ...base, ...resolvedSiblings };
 }
 
 function resolveChildren(
   spec: OpenAPISpec,
   node: Record<string, unknown>,
   stack: Set<string>,
+  state: ResolveState,
 ): OpenAPISchema {
   const result: OpenAPISchema = {};
 
@@ -96,19 +120,47 @@ function resolveChildren(
       result.properties = Object.fromEntries(
         Object.entries(value).map(([name, child]) => [
           name,
-          resolveNode(spec, child as OpenAPISchema, stack),
+          resolveNode(spec, child as OpenAPISchema, stack, state),
         ]),
       );
     } else if ((key === 'items' || key === 'additionalProperties' || key === 'not') && isRecord(value)) {
-      result[key] = resolveNode(spec, value as OpenAPISchema, stack);
+      result[key] = resolveNode(spec, value as OpenAPISchema, stack, state);
     } else if ((key === 'allOf' || key === 'anyOf' || key === 'oneOf') && Array.isArray(value)) {
-      result[key] = value.map((child) => resolveNode(spec, child as OpenAPISchema, stack));
+      result[key] = value.map((child) => resolveNode(spec, child as OpenAPISchema, stack, state));
     } else {
       result[key] = value;
     }
   }
 
   return result;
+}
+
+/**
+ * OpenAPI 3.0 expresses nullability as `nullable: true`; JSON Schema (and
+ * Ajv) expect a union type. Convert declared types so resolved schemas
+ * accept `null` the way the source contract intended.
+ */
+function normalizeNullable(schema: OpenAPISchema): OpenAPISchema {
+  if (schema.nullable !== true) {
+    return schema;
+  }
+
+  const declared = schema.type;
+  if (typeof declared === 'string') {
+    const { nullable, ...rest } = schema;
+    void nullable;
+    return { ...rest, type: [declared, 'null'] };
+  }
+  if (Array.isArray(declared)) {
+    const types = declared.filter((type): type is string => typeof type === 'string');
+    if (!types.includes('null')) {
+      const { nullable, ...rest } = schema;
+      void nullable;
+      return { ...rest, type: [...types, 'null'] };
+    }
+  }
+
+  return schema;
 }
 
 function refName(ref: string): string | undefined {

@@ -10,7 +10,6 @@ import type { FireworksAnalysis } from './core/fireworks-client.js';
 import { parseSpec } from './core/openapi-diff.js';
 import { runReplay } from './core/replay-engine.js';
 import type { AnalysisReport, OpenAPISpec, ReplayFixture } from './core/types.js';
-import { generateVitestSuite } from './core/vitest-generator.js';
 import { DEMO_PRESETS, getPresetById } from './demos/presets.js';
 import type { DemoPreset } from './demos/presets.js';
 
@@ -22,6 +21,53 @@ const SERVICE_NAME = 'replayguard';
 const VERSION = '1.0.0';
 const DEFAULT_MODEL = 'auto';
 const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_FIXTURES = 200;
+const FW_RATE_WINDOW_MS = 15 * 60 * 1000;
+const FW_RATE_MAX_PER_IP = 20;
+const FW_CACHE_MAX = 64;
+
+const fwRateBuckets = new Map<string, { count: number; resetAt: number }>();
+const fwCache = new Map<string, FireworksAnalysis>();
+
+function getClientIp(req: IncomingMessage): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim().length > 0) {
+    return xff.split(',')[0].trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function allowLiveFireworks(ip: string): boolean {
+  const now = Date.now();
+  const entry = fwRateBuckets.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    fwRateBuckets.set(ip, { count: 1, resetAt: now + FW_RATE_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= FW_RATE_MAX_PER_IP) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function getCachedFireworks(key: string): FireworksAnalysis | undefined {
+  const hit = fwCache.get(key);
+  if (hit) {
+    fwCache.delete(key);
+    fwCache.set(key, hit);
+  }
+  return hit;
+}
+
+function setCachedFireworks(key: string, value: FireworksAnalysis): void {
+  if (fwCache.has(key)) fwCache.delete(key);
+  fwCache.set(key, value);
+  if (fwCache.size > FW_CACHE_MAX) {
+    const oldest = fwCache.keys().next().value;
+    if (oldest !== undefined) fwCache.delete(oldest);
+  }
+}
 
 /**
  * `src/server.ts` under tsx/vitest and `dist/server.js` under node both sit
@@ -34,7 +80,10 @@ const NEXUS_PROOF_PATH = join(PROJECT_ROOT, 'proof', 'nexus-build-usage.json');
 
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Content-Security-Policy':
+    "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'",
 };
 
 const CORS_HEADERS: Record<string, string> = {
@@ -180,6 +229,7 @@ function readJsonBody(req: IncomingMessage): Promise<unknown> {
       }
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        req.resume();
         fail(new BodyTooLargeError());
         return;
       }
@@ -218,6 +268,9 @@ function normalizeFixtures(value: unknown): ReplayFixture[] {
   if (!Array.isArray(value)) {
     throw new Error('"fixtures" must be an array of replay fixtures.');
   }
+  if (value.length > MAX_FIXTURES) {
+    throw new Error(`Too many fixtures (${value.length}); maximum allowed is ${MAX_FIXTURES}.`);
+  }
 
   return value.map((entry, index): ReplayFixture => {
     if (!isRecord(entry)) {
@@ -255,26 +308,6 @@ function normalizeFixtures(value: unknown): ReplayFixture[] {
 
 function isSpecInput(value: unknown): value is string | object {
   return typeof value === 'string' || (typeof value === 'object' && value !== null);
-}
-
-/**
- * Force the deterministic Fireworks fallback. `analyzeWithFireworks` decides
- * between live and fallback from the environment, so a scoped, restored
- * removal of the key is the least invasive way to skip the network call.
- * The key is restored in a `finally` block and its value is never logged.
- */
-async function analyzeDeterministically(report: AnalysisReport): Promise<FireworksAnalysis> {
-  const apiKey = process.env.FIREWORKS_API_KEY;
-  if (apiKey === undefined) {
-    return analyzeWithFireworks(report);
-  }
-
-  delete process.env.FIREWORKS_API_KEY;
-  try {
-    return await analyzeWithFireworks(report);
-  } finally {
-    process.env.FIREWORKS_API_KEY = apiKey;
-  }
 }
 
 async function handleAnalyze(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -359,16 +392,33 @@ async function handleAnalyze(req: IncomingMessage, res: ServerResponse): Promise
     const newDocument: OpenAPISpec = parseSpec(newInput);
 
     report = runReplay(oldDocument, newDocument, parsedFixtures);
-    report.vitestCode = generateVitestSuite(newDocument, parsedFixtures, report.replay.results);
   } catch (error) {
     sendJson(res, 400, { error: messageOf(error) }, true);
     return;
   }
 
-  const fireworks =
-    useFireworks === false
-      ? await analyzeDeterministically(report)
-      : await analyzeWithFireworks(report);
+  let fireworks: FireworksAnalysis;
+  const activeModel = process.env.FIREWORKS_MODEL || DEFAULT_MODEL;
+  const cacheKey = `${report.sha256}:${activeModel}`;
+
+  if (useFireworks === false) {
+    fireworks = await analyzeWithFireworks(report, { forceDeterministic: true });
+  } else {
+    const cached = getCachedFireworks(cacheKey);
+    if (cached) {
+      fireworks = cached;
+    } else if (!allowLiveFireworks(getClientIp(req))) {
+      fireworks = await analyzeWithFireworks(report, {
+        forceDeterministic: true,
+        fallbackReason: 'Rate limit reached for live AI analysis; served deterministic proof.',
+      });
+    } else {
+      fireworks = await analyzeWithFireworks(report);
+      if (fireworks.mode === 'live') {
+        setCachedFireworks(cacheKey, fireworks);
+      }
+    }
+  }
 
   sendJson(res, 200, { report, fireworks }, true);
 }

@@ -112,9 +112,31 @@ function validatorFor(
     return null;
   }
 
-  const validate = ajv.compile(resolveSchema(spec, rawSchema));
+  const resolved = resolveSchema(spec, rawSchema);
+  assertSafePatterns(resolved);
+  const validate = ajv.compile(resolved);
   cache.set(key, validate);
   return validate;
+}
+
+const MAX_PATTERN_LENGTH = 256;
+const NESTED_QUANTIFIER_RE = /(\+|\*|\{\d+,\d*\})[^()]*\)[\+\*\{]/;
+
+function assertSafePatterns(node: unknown, depth = 0): void {
+  if (depth > 32 || node === null || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) assertSafePatterns(item, depth + 1);
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  if (typeof obj.pattern === 'string') {
+    if (obj.pattern.length > MAX_PATTERN_LENGTH || NESTED_QUANTIFIER_RE.test(obj.pattern)) {
+      throw new Error(`Unsafe or overly complex regex pattern rejected: "${obj.pattern.slice(0, 64)}"`);
+    }
+  }
+  for (const val of Object.values(obj)) {
+    if (val !== null && typeof val === 'object') assertSafePatterns(val, depth + 1);
+  }
 }
 
 function mapFailures(errors: ErrorObject[] | null | undefined): ReplayFailure[] {

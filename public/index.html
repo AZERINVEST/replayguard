@@ -693,7 +693,7 @@
         <div class="box-head">
           <h2 class="box-title">Generated Vitest Regression Suite</h2>
           <div style="display:flex;gap:8px;">
-            <button class="ctrl-btn" onclick="copyCode('vitest')">Copy</button>
+            <button class="ctrl-btn" onclick="copyCode('vitest', this)">Copy</button>
             <button class="ctrl-btn" onclick="downloadVitest()">Download .test.ts</button>
           </div>
         </div>
@@ -705,7 +705,7 @@
       <div class="surface-box">
         <div class="box-head">
           <h2 class="box-title">Backwards-Compatible Migration Shim</h2>
-          <button class="ctrl-btn" onclick="copyCode('shim')">Copy</button>
+          <button class="ctrl-btn" onclick="copyCode('shim', this)">Copy</button>
         </div>
         <div style="padding:14px;">
           <pre class="code-block" id="shimCodeBlock"></pre>
@@ -757,30 +757,34 @@
     return String(str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function highlightJson(obj) {
     const raw = escapeHtml(JSON.stringify(obj, null, 2));
     return raw.replace(
-      /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
+      /(&quot;(?:\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\&]|&(?!quot;))*?&quot;(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
       (match) => {
-        if (/^"/.test(match)) {
+        if (match.startsWith('&quot;')) {
           if (/:$/.test(match)) return '<span class="tok-key">' + match + '</span>';
           return '<span class="tok-str">' + match + '</span>';
         }
-        if (/true|false|null/.test(match)) return '<span class="tok-bool">' + match + '</span>';
+        if (/^(true|false|null)$/.test(match)) return '<span class="tok-bool">' + match + '</span>';
         return '<span class="tok-num">' + match + '</span>';
       }
     );
   }
 
   function highlightTs(code) {
-    let s = escapeHtml(code);
-    s = s.replace(/(\/\/[^\n]*)/g, '<span class="tok-com">$1</span>');
-    s = s.replace(/('[^'\n]*'|"[^"\n]*")/g, '<span class="tok-str">$1</span>');
-    s = s.replace(/\b(import|from|export|const|let|function|return|if|else|for|of|new|describe|it|expect|type|interface|unknown|boolean|string|number|void)\b/g, '<span class="tok-kw">$1</span>');
-    return s;
+    const raw = escapeHtml(code);
+    const tokenRe = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|&#39;(?:\\.|[^&#\n]|&(?!#39;))*?&#39;|&quot;(?:\\.|[^&\n]|&(?!quot;))*?&quot;|\b(?:import|from|export|const|let|function|return|if|else|for|of|new|describe|it|expect|type|interface|unknown|boolean|string|number|void|true|false|null|undefined)\b)/g;
+    return raw.replace(tokenRe, (tok) => {
+      if (tok.startsWith('//') || tok.startsWith('/*')) return '<span class="tok-com">' + tok + '</span>';
+      if (tok.startsWith('&#39;') || tok.startsWith('&quot;')) return '<span class="tok-str">' + tok + '</span>';
+      return '<span class="tok-kw">' + tok + '</span>';
+    });
   }
 
   function toggleTheme() {
@@ -859,8 +863,15 @@
     await runAnalysis({ presetId: id });
   }
 
+  let lastRequestPayload = { presetId: 'payment-webhook' };
+
   async function runCurrentAnalysis() {
-    await runAnalysis({ presetId: currentPresetId });
+    const editorOpen = !document.getElementById('customEditor').classList.contains('hidden');
+    if (editorOpen) {
+      await runCustomAnalysis();
+    } else {
+      await runAnalysis({ presetId: currentPresetId });
+    }
   }
 
   async function runCustomAnalysis() {
@@ -879,6 +890,7 @@
 
   async function runAnalysis(payload) {
     showError('');
+    lastRequestPayload = payload;
     const btn = document.getElementById('runBtn');
     btn.disabled = true;
     btn.textContent = 'Replaying...';
@@ -911,15 +923,17 @@
       : 'All ' + report.replay.passed + ' / ' + report.replay.total + ' real payloads passed compatibility replay';
     document.getElementById('verdictSub').textContent = fireworks.executiveSummary;
     document.getElementById('verdictMeta').innerHTML =
-      '<div>Proof SHA-256: <strong class="mono">' + report.sha256.slice(0, 16) + '...</strong></div>' +
-      '<div>AI Layer: <strong>' + (fireworks.mode === 'live' ? 'Fireworks Live (' + fireworks.latencyMs + 'ms)' : 'Deterministic Engine') + '</strong></div>';
+      '<div>Proof SHA-256: <strong class="mono">' + escapeHtml(report.sha256.slice(0, 16)) + '...</strong></div>' +
+      '<div>AI Layer: <strong>' + (fireworks.mode === 'live'
+        ? 'Fireworks Live (' + escapeHtml(fireworks.latencyMs) + 'ms' + (fireworks.tokensPerSec ? ' · ' + escapeHtml(fireworks.tokensPerSec) + ' tok/s' : '') + ')'
+        : 'Deterministic Engine') + '</strong></div>';
 
     document.getElementById('kpiBroken').textContent = totalBreaks + ' / ' + report.replay.total;
     document.getElementById('kpiPassed').textContent = String(report.replay.passed);
     document.getElementById('kpiChanges').textContent = String(report.changes.length);
     document.getElementById('kpiOps').textContent = String(report.operationsAnalyzed);
     document.getElementById('kpiFwMode').textContent = fireworks.mode === 'live'
-      ? fireworks.latencyMs + ' ms'
+      ? fireworks.latencyMs + ' ms' + (fireworks.tokensPerSec ? ' · ' + fireworks.tokensPerSec + ' t/s' : '')
       : 'Deterministic';
 
     renderFixtureList();
@@ -1051,6 +1065,7 @@
         provider: fireworks.provider,
         model: fireworks.model,
         latencyMs: fireworks.latencyMs,
+        tokensPerSec: fireworks.tokensPerSec || 0,
         promptTokens: fireworks.promptTokens,
         completionTokens: fireworks.completionTokens,
         requestId: fireworks.requestId,
@@ -1064,7 +1079,7 @@
     const res = await fetch('/api/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ presetId: currentPresetId, useFireworks: false })
+      body: JSON.stringify({ ...lastRequestPayload, useFireworks: false })
     });
     const fresh = await res.json();
     const match = fresh.report.sha256 === origHash;
@@ -1079,26 +1094,56 @@
     try {
       const res = await fetch('/api/nexus-proof');
       const data = await res.json();
+      const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+      let totalReqs = 0, totalTokens = 0, totalCost = 0;
+      const models = new Set();
+      sessions.forEach(s => {
+        totalReqs += Number(s.requests || 0);
+        (s.rows || []).forEach(r => {
+          totalTokens += Number(r.input || 0) + Number(r.output || 0) + Number(r.cacheRead || 0);
+          totalCost += Number(r.cost || 0);
+          if (r.displayModel || r.model) models.add(r.displayModel || r.model);
+        });
+      });
+      const summaryHtml = sessions.length > 0
+        ? '<div class="kpi-strip" style="margin-bottom:14px;">' +
+            '<div class="kpi"><div class="kpi-lbl">Build sessions</div><div class="kpi-val">' + sessions.length + '</div></div>' +
+            '<div class="kpi"><div class="kpi-lbl">Fireworks API turns</div><div class="kpi-val c-accent">' + totalReqs + '</div></div>' +
+            '<div class="kpi"><div class="kpi-lbl">Tokens processed</div><div class="kpi-val">' + (totalTokens / 1e6).toFixed(2) + 'M</div></div>' +
+            '<div class="kpi"><div class="kpi-lbl">Open-weight cost</div><div class="kpi-val c-green">$' + totalCost.toFixed(4) + '</div></div>' +
+          '</div>' +
+          '<div class="preset-label" style="margin-bottom:10px;">Models routed by Nexus Auto (Open weights only): <strong class="mono">' + escapeHtml([...models].join(', ')) + '</strong></div>'
+        : '';
       document.getElementById('nexusBuildProofBox').innerHTML =
-        '<pre class="code-block">' + highlightJson(data) + '</pre>';
+        summaryHtml +
+        '<details><summary style="cursor:pointer;font-weight:600;color:var(--muted);font-size:var(--text-sm);margin-bottom:10px;">Inspect raw nexus claude usage --json (' + sessions.length + ' sessions)</summary>' +
+        '<pre class="code-block">' + highlightJson(data) + '</pre></details>';
     } catch {
       document.getElementById('nexusBuildProofBox').textContent = 'Build proof snapshot unavailable.';
     }
   }
 
-  function copyCode(which) {
+  function copyCode(which, btn) {
     if (!currentData) return;
     const text = which === 'vitest' ? currentData.report.vitestCode : currentData.fireworks.migrationShim;
-    navigator.clipboard.writeText(text);
+    navigator.clipboard.writeText(text).then(() => {
+      if (btn) {
+        const orig = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = orig; }, 1400);
+      }
+    });
   }
 
   function downloadVitest() {
     if (!currentData) return;
     const blob = new Blob([currentData.report.vitestCode], { type: 'text/typescript' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = currentPresetId + '.replayguard.test.ts';
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // Handle #proof and /proof route
