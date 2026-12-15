@@ -20,7 +20,7 @@ import type { DemoPreset } from './demos/presets.js';
 
 const SERVICE_NAME = 'replayguard';
 const VERSION = '1.0.0';
-const DEFAULT_MODEL = 'accounts/fireworks/models/qwen3-coder-480b-a35b-instruct';
+const DEFAULT_MODEL = 'auto';
 const MAX_BODY_BYTES = 1024 * 1024;
 
 /**

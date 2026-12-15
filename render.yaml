@@ -12,6 +12,6 @@ services:
       - key: FIREWORKS_BASE_URL
         value: https://api.fireworks.ai/inference/v1
       - key: FIREWORKS_MODEL
-        value: accounts/fireworks/models/qwen3-coder-480b-a35b-instruct
+        value: auto
       - key: FIREWORKS_API_KEY
         sync: false

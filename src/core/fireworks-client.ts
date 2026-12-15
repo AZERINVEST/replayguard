@@ -31,7 +31,7 @@ export interface FireworksAnalysis {
 }
 
 const DEFAULT_BASE_URL = 'https://api.fireworks.ai/inference/v1';
-const DEFAULT_MODEL = 'accounts/fireworks/models/qwen3-coder-480b-a35b-instruct';
+const DEFAULT_MODEL = 'auto';
 const REQUEST_TIMEOUT_MS = 20_000;
 
 /* ------------------------------------------------------------------ */
